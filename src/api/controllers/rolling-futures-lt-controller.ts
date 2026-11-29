@@ -13224,8 +13224,10 @@ async function findTriggeredTrackedOptions(
                 });
                 continue;
             }
-            // Premium TP/SL configured: skip delta TP/SL for this leg.
-            if (vTpPct !== null || vSlPct !== null) {
+            // Premium TP/SL configured: skip delta TP/SL only when BOTH are set.
+            // If only one side (TP or SL) is configured, the other side falls
+            // back to delta-based TP/SL evaluation below so it still works.
+            if (vTpPct !== null && vSlPct !== null) {
                 continue;
             }
         }
