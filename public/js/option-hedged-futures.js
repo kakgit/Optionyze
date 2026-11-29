@@ -7188,6 +7188,25 @@ ids.closedAltFromDate?.addEventListener("change", function () {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to clear closed positions.", "danger");
         });
     });
+    ids.optionsClosedClearButton?.addEventListener("click", function () {
+        const confirmed = window.confirm("Clear all Options Closed Positions for this demo page?");
+        if (!confirmed) {
+            return;
+        }
+        void clearSavedClosedPositions().then(function () {
+            renderOptionsClosedPositions([]);
+            return Promise.all([
+                loadOptionsClosedPositions().catch(function () { return undefined; }),
+                loadClosedAltPositions().catch(function () { return undefined; }),
+                loadClosedPositions().catch(function () { return undefined; }),
+                loadAccountSummary().catch(function () { return undefined; })
+            ]);
+        }).then(function () {
+            setStatus(ids.pageStatus, "Options closed positions cleared.", "success");
+        }).catch(function (error) {
+            setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to clear options closed positions.", "danger");
+        });
+    });
     [ids.brok2Rec, ids.yet2Recover].forEach(function (node) {
         node?.addEventListener("change", function () {
             void saveRecoveryMetricsOverride().then(function (objResult) {
