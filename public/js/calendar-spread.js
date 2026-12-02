@@ -1483,6 +1483,15 @@
         }, 3000);
     }
 
+    // Force-close the open-positions push stream and reconnect it so a stale
+    // or half-open socket reloads and the next state push refreshes all open
+    // positions (options + futures) with live prices.
+    function reconnectCalendarSpreadOpenPositionsSocket() {
+        disconnectCalendarSpreadOpenPositionsSocket();
+        lastWebSocketOpenPositionsUpdateAt = 0;
+        connectCalendarSpreadOpenPositionsSocket();
+    }
+
     // If the /ws/calendar-spread/open-positions WebSocket has not delivered a
     // positions state payload for more than 30 seconds, fall back to a REST
     // poll so open positions keep updating even when the socket is silent.
@@ -5933,6 +5942,14 @@
         return postJson(`${endpointBase}/closed-positions/clear`, {});
     }
 
+    async function clearSavedOptionsClosedPositions() {
+        return postJson(`${endpointBase}/options-closed-positions/clear`, {});
+    }
+
+    async function clearSavedFuturesClosedPositions() {
+        return postJson(`${endpointBase}/futures-closed-positions/clear`, {});
+    }
+
     async function deleteSavedClosedPosition(closeId) {
         return postJson(`${endpointBase}/closed-positions/delete`, { closeId: closeId });
     }
@@ -7179,33 +7196,31 @@ ids.closedAltFromDate?.addEventListener("change", function () {
         }).catch(function () { return undefined; });
     });
     ids.closedAltClearButton?.addEventListener("click", function () {
-        const confirmed = window.confirm("Clear all Closed Positions for this demo page?");
+        const confirmed = window.confirm("Clear all Futures Closed Positions for this demo page? Options Closed Positions will be kept.");
         if (!confirmed) {
             return;
         }
-        void clearSavedClosedPositions().then(function () {
+        void clearSavedFuturesClosedPositions().then(function () {
             renderClosedAltPositions([]);
             return Promise.all([
-                loadClosedPositions().catch(function () { return undefined; }),
+                loadClosedAltPositions().catch(function () { return undefined; }),
                 loadAccountSummary().catch(function () { return undefined; })
             ]);
         }).then(function () {
-            setStatus(ids.pageStatus, "Closed positions cleared.", "success");
+            setStatus(ids.pageStatus, "Futures closed positions cleared.", "success");
         }).catch(function (error) {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to clear closed positions.", "danger");
         });
     });
     ids.optionsClosedClearButton?.addEventListener("click", function () {
-        const confirmed = window.confirm("Clear all Options Closed Positions for this demo page?");
+        const confirmed = window.confirm("Clear all Options Closed Positions for this demo page? Futures Closed Positions will be kept.");
         if (!confirmed) {
             return;
         }
-        void clearSavedClosedPositions().then(function () {
+        void clearSavedOptionsClosedPositions().then(function () {
             renderOptionsClosedPositions([]);
             return Promise.all([
                 loadOptionsClosedPositions().catch(function () { return undefined; }),
-                loadClosedAltPositions().catch(function () { return undefined; }),
-                loadClosedPositions().catch(function () { return undefined; }),
                 loadAccountSummary().catch(function () { return undefined; })
             ]);
         }).then(function () {
@@ -7431,8 +7446,10 @@ ids.closedAltFromDate?.addEventListener("change", function () {
         });
     });
     ids.futuresRefreshButton?.addEventListener("click", function () {
-        void loadSavedOpenPositions().then(function () {
-            setStatus(ids.pageStatus, "Futures open positions refreshed.", "success");
+        reconnectCalendarSpreadOpenPositionsSocket();
+        void reconcileOpenPositions().then(function (objResult) {
+            setStatus(ids.pageStatus, objResult?.message || "Futures open positions reconciled with live prices.", "success");
+            return Promise.all([loadAccountSummary(), loadEvents()]);
         }).catch(function (error) {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to refresh futures open positions.", "danger");
         });
@@ -7706,6 +7723,7 @@ ids.closedAltFromDate?.addEventListener("change", function () {
         });
     });
     ids.refreshOpenPositionsButton?.addEventListener("click", function () {
+        reconnectCalendarSpreadOpenPositionsSocket();
         void reconcileOpenPositions().then(function (objResult) {
             setStatus(ids.pageStatus, objResult?.message || "Open positions reconciled with Delta Exchange.", "success");
             return Promise.all([loadAccountSummary(), loadEvents()]);

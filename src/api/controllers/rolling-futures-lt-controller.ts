@@ -42,6 +42,7 @@ import {
 import {
     appendOptionsScalperPaperClosedPositions,
     clearOptionsScalperPaperClosedPositions,
+    clearOptionsScalperPaperClosedPositionsByType,
     deleteOptionsScalperPaperClosedPosition,
     listOptionsScalperPaperClosedPositions,
     updateOptionsScalperPaperClosedPositionQty,
@@ -13166,11 +13167,6 @@ async function findTriggeredTrackedOptions(
             continue;
         }
         const objTicker = await getLiveOptionTicker(String(objPosition.contractName || "").trim());
-        const vRawCurrentDelta = Number(objTicker?.delta);
-        const vCurrentDelta = Math.abs(vRawCurrentDelta);
-        if (!Number.isFinite(vCurrentDelta) || !(vCurrentDelta > 0)) {
-            continue;
-        }
         const objMetadata = getTrackedOptionMetadata(objPosition);
         const vRowIndex = getTrackedOptionRowIndexForUi(objPosition, pUiState);
         const objRowState = getNormalizedOptionRowUiState(pUiState, objPosition.strategyCode, vRowIndex);
@@ -13180,6 +13176,8 @@ async function findTriggeredTrackedOptions(
         // SELL TP: LTP <= entry * (1 - tpPct/100). BUY TP: LTP >= entry * (1 + tpPct/100).
         // SELL SL: LTP >= entry * (1 + slPct/100). BUY SL: LTP <= entry * (1 - slPct/100).
         if (isCalendarSpreadPremiumTpStrategy(objPosition.strategyCode)) {
+            const vRawCurrentDeltaForAudit = Number(objTicker?.delta);
+            const vCurrentDeltaForAudit = Math.abs(vRawCurrentDeltaForAudit);
             const vTpPct = normalizeCalendarSpreadTpPctValue(
                 Number.isFinite(vLiveTakeProfitDelta) && vLiveTakeProfitDelta > 0
                     ? vLiveTakeProfitDelta
@@ -13196,10 +13194,11 @@ async function findTriggeredTrackedOptions(
                 objTicker,
                 Number(objPosition.markPrice || objPosition.entryPrice || 0)
             );
+            const vAuditDelta = Number.isFinite(vCurrentDeltaForAudit) && vCurrentDeltaForAudit > 0 ? vCurrentDeltaForAudit : 0;
             if (shouldTriggerCalendarSpreadPremiumTp(objPosition.side, vEntryPrice, vLiveLtp, vTpPct)) {
                 arrTriggered.push({
                     position: objPosition,
-                    currentDelta: vCurrentDelta,
+                    currentDelta: vAuditDelta,
                     currentMarkPrice: vLiveLtp,
                     reason: "tp",
                     ruleAudit: {
@@ -13213,7 +13212,7 @@ async function findTriggeredTrackedOptions(
             if (shouldTriggerCalendarSpreadPremiumSl(objPosition.side, vEntryPrice, vLiveLtp, vSlPct)) {
                 arrTriggered.push({
                     position: objPosition,
-                    currentDelta: vCurrentDelta,
+                    currentDelta: vAuditDelta,
                     currentMarkPrice: vLiveLtp,
                     reason: "sl",
                     ruleAudit: {
@@ -13268,9 +13267,10 @@ async function findTriggeredTrackedOptions(
                 const vElapsedSecs = (Date.now() - vSinceMs) / 1000;
                 if (Number.isFinite(vElapsedSecs) && vElapsedSecs >= vTimerSecs) {
                     // Timer expired Ã¢â‚¬â€ close the position
+                    const vTimerDeltaRaw = Math.abs(Number(objTicker?.delta));
                     arrTriggered.push({
                         position: objPosition,
-                        currentDelta: vCurrentDelta,
+                        currentDelta: Number.isFinite(vTimerDeltaRaw) && vTimerDeltaRaw > 0 ? vTimerDeltaRaw : 0,
                         currentMarkPrice: vLiveExitPrice,
                         reason: "sl",
                         ruleAudit: {
@@ -13299,6 +13299,14 @@ async function findTriggeredTrackedOptions(
                     });
                 }
             }
+        }
+        // Delta-based TP/SL needs a valid live delta. Calendar Spread with fully
+        // configured premium TP/SL already continued above; this covers the
+        // single-sided premium case plus all delta-based strategies.
+        const vRawCurrentDelta = Number(objTicker?.delta);
+        const vCurrentDelta = Math.abs(vRawCurrentDelta);
+        if (!Number.isFinite(vCurrentDelta) || !(vCurrentDelta > 0)) {
+            continue;
         }
         const objDecision = shouldTriggerTrackedOption(
             objPosition.side,
@@ -17575,27 +17583,43 @@ async function runAutoTraderCycle(
             if (!objCurrentTrackedPosition) {
                 continue;
             }
-            if (isCoveredOptionsStrategy(pStrategyCode)) {
-                await queueCoveredTriggeredAction(
-                    pUserId,
-                    objProfile,
-                    objCurrentTrackedPosition,
-                    objTriggeredOption.reason,
-                    objTriggeredOption.currentDelta,
-                    objTriggeredOption.currentMarkPrice
-                );
+            try {
+                if (isCoveredOptionsStrategy(pStrategyCode)) {
+                    await queueCoveredTriggeredAction(
+                        pUserId,
+                        objProfile,
+                        objCurrentTrackedPosition,
+                        objTriggeredOption.reason,
+                        objTriggeredOption.currentDelta,
+                        objTriggeredOption.currentMarkPrice
+                    );
+                }
+                else {
+                    arrSavedPositions = await applyTriggeredOptionRule(
+                        pUserId,
+                        pStrategyCode,
+                        vSelectedApiProfileId,
+                        objProfile,
+                        objCurrentTrackedPosition,
+                        objTriggeredOption.currentDelta,
+                        objTriggeredOption.currentMarkPrice,
+                        objTriggeredOption.reason,
+                        arrSavedPositions
+                    );
+                }
             }
-            else {
-                arrSavedPositions = await applyTriggeredOptionRule(
+            catch (objTriggerError) {
+                await logFuturesEvent(
                     pUserId,
                     pStrategyCode,
-                    vSelectedApiProfileId,
-                    objProfile,
-                    objCurrentTrackedPosition,
-                    objTriggeredOption.currentDelta,
-                    objTriggeredOption.currentMarkPrice,
-                    objTriggeredOption.reason,
-                    arrSavedPositions
+                    "engine_error",
+                    "warning",
+                    "Option SL/TP Close Failed - Continuing With Remaining Positions",
+                    `Failed to close ${objCurrentTrackedPosition.contractName} on ${objTriggeredOption.reason.toUpperCase()}: ${getErrorMessage(objTriggerError, "")}`,
+                    {
+                        contractName: objCurrentTrackedPosition.contractName,
+                        reason: objTriggeredOption.reason
+                    }
                 );
             }
             // Covered expiry-day swaps are processed one per cycle so margin release,
@@ -21816,6 +21840,44 @@ async function clearOptionsScalperClosedPositionsInternal(req: Request, res: Res
     }
 }
 
+async function clearOptionsScalperClosedPositionsByTypeInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode, pContractType: "options" | "futures"): Promise<void> {
+    const vUserId = getAccountId(req);
+    if (!vUserId) {
+        res.status(401).json({
+            status: "warning",
+            message: "Sign in to continue."
+        });
+        return;
+    }
+    if (!isPaperDemoStrategy(pStrategyCode)) {
+        res.status(400).json({
+            status: "warning",
+            message: "Closed-position clearing is only supported on demo pages."
+        });
+        return;
+    }
+    try {
+        await clearOptionsScalperPaperClosedPositionsByType(vUserId, pStrategyCode, pContractType);
+        const objProfile = await syncOptionsScalperRecoveryMetricsFromPaperClosedPositions(
+            vUserId,
+            await readLiveProfile(vUserId, pStrategyCode)
+        );
+        res.json({
+            status: "success",
+            message: `Closed ${pContractType} positions cleared.`,
+            data: {
+                profile: objProfile
+            }
+        });
+    }
+    catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to clear closed demo positions.")
+        });
+    }
+}
+
 async function deleteOptionsScalperClosedPositionInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode): Promise<void> {
     const vUserId = getAccountId(req);
     if (!vUserId) {
@@ -25676,6 +25738,12 @@ export async function getOptionsClosedPositions(req: Request, res: Response): Pr
 }
 export async function clearCalendarSpreadClosedPositions(req: Request, res: Response): Promise<void> {
     await clearOptionsScalperClosedPositionsInternal(req, res, "calendar-spread");
+}
+export async function clearCalendarSpreadOptionsClosedPositions(req: Request, res: Response): Promise<void> {
+    await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "calendar-spread", "options");
+}
+export async function clearCalendarSpreadFuturesClosedPositions(req: Request, res: Response): Promise<void> {
+    await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "calendar-spread", "futures");
 }
 export async function deleteCalendarSpreadClosedPosition(req: Request, res: Response): Promise<void> {
     await deleteOptionsScalperClosedPositionInternal(req, res, "calendar-spread");

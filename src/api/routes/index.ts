@@ -120,6 +120,8 @@ import {
     calculateCalendarSpreadRecommendedStartQty,
     checkCalendarSpreadConnection,
     clearCalendarSpreadClosedPositions,
+    clearCalendarSpreadFuturesClosedPositions,
+    clearCalendarSpreadOptionsClosedPositions,
     clearCalendarSpreadEventsController,
     clearCalendarSpreadOpenPositions,
     closeCalendarSpreadImportedOpenPosition,
@@ -886,6 +888,12 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     objRouter.get("/calendar-spread/options-closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getOptionsClosedPositions(req, res);
     });
+    objRouter.post("/calendar-spread/options-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearCalendarSpreadOptionsClosedPositions(req, res);
+    });
+    objRouter.post("/calendar-spread/futures-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearCalendarSpreadFuturesClosedPositions(req, res);
+    });
     objRouter.get("/calendar-spread/events", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getCalendarSpreadEvents(req, res);
     });
@@ -1019,6 +1027,12 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     });
     objRouter.get("/option-hedged-futures/options-closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getOptionsClosedPositions(req, res);
+    });
+    objRouter.post("/option-hedged-futures/options-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearCalendarSpreadOptionsClosedPositions(req, res);
+    });
+    objRouter.post("/option-hedged-futures/futures-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearCalendarSpreadFuturesClosedPositions(req, res);
     });
     objRouter.get("/option-hedged-futures/events", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getCalendarSpreadEvents(req, res);

@@ -196,6 +196,28 @@ export async function appendOptionsScalperPaperClosedPositions(
     return listOptionsScalperPaperClosedPositions(pUserId, pStrategyCode);
 }
 
+function isOptionContract(value: unknown): boolean {
+    const vContract = String(value || "").trim().toUpperCase();
+    if (!vContract) {
+        return false;
+    }
+    // Mirrors frontend isCalendarSpreadFutureRow(): options carry -C- / -P- /
+    // CALL / PUT markers; futures don't.
+    if (vContract.includes("-C-") || vContract.includes("-P-")) {
+        return true;
+    }
+    if (vContract.startsWith("C-") || vContract.startsWith("P-")) {
+        return true;
+    }
+    if (vContract.endsWith("-C") || vContract.endsWith("-P")) {
+        return true;
+    }
+    if (vContract.includes("CALL") || vContract.includes("PUT")) {
+        return true;
+    }
+    return false;
+}
+
 export async function clearOptionsScalperPaperClosedPositions(
     pUserId: string,
     pStrategyCode: RollingFuturesLtStrategyCode
@@ -213,6 +235,60 @@ export async function clearOptionsScalperPaperClosedPositions(
 
     const arrRows = await loadAllClosedPositionsJson();
     const arrFiltered = arrRows.filter((objRow) => !(objRow.userId === vUserId && objRow.strategyCode === pStrategyCode));
+    await writeJsonFileAtomic(gClosedPositionsFile, arrFiltered);
+}
+
+export async function clearOptionsScalperPaperClosedPositionsByType(
+    pUserId: string,
+    pStrategyCode: RollingFuturesLtStrategyCode,
+    pContractType: "options" | "futures"
+): Promise<void> {
+    const vUserId = String(pUserId || "").trim();
+    const bWantOptions = pContractType === "options";
+    if (isPostgresConfigured()) {
+        const objPool = getPostgresPool();
+        if (bWantOptions) {
+            await objPool.query(`
+                DELETE FROM optionyze_options_scalper_closed_positions
+                WHERE user_id = $1
+                  AND strategy_code = $2
+                  AND (
+                    contract_name ILIKE 'C-%'
+                    OR contract_name ILIKE 'P-%'
+                    OR contract_name ILIKE '%-C-%'
+                    OR contract_name ILIKE '%-P-%'
+                    OR contract_name ILIKE '%-C'
+                    OR contract_name ILIKE '%-P'
+                    OR contract_name ILIKE '%CALL%'
+                    OR contract_name ILIKE '%PUT%'
+                  )
+            `, [vUserId, pStrategyCode]);
+        } else {
+            await objPool.query(`
+                DELETE FROM optionyze_options_scalper_closed_positions
+                WHERE user_id = $1
+                  AND strategy_code = $2
+                  AND contract_name NOT ILIKE 'C-%'
+                  AND contract_name NOT ILIKE 'P-%'
+                  AND contract_name NOT ILIKE '%-C-%'
+                  AND contract_name NOT ILIKE '%-P-%'
+                  AND contract_name NOT ILIKE '%-C'
+                  AND contract_name NOT ILIKE '%-P'
+                  AND contract_name NOT ILIKE '%CALL%'
+                  AND contract_name NOT ILIKE '%PUT%'
+            `, [vUserId, pStrategyCode]);
+        }
+        return;
+    }
+
+    const arrRows = await loadAllClosedPositionsJson();
+    const arrFiltered = arrRows.filter((objRow) => {
+        if (objRow.userId !== vUserId || objRow.strategyCode !== pStrategyCode) {
+            return true;
+        }
+        const bIsOption = isOptionContract(objRow.contractName);
+        return bWantOptions ? !bIsOption : bIsOption;
+    });
     await writeJsonFileAtomic(gClosedPositionsFile, arrFiltered);
 }
 
