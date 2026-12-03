@@ -1,5 +1,5 @@
 (function () {
-    // Calendar Spread client script Ã¢â‚¬â€ an independent copy of the Options Demo
+    // Calendar Spread client script ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â an independent copy of the Options Demo
     // script. The page variant is pinned here (instead of being read from a
     // shared body dataset) and every endpoint/WebSocket/localStorage reference
     // points at the Calendar Spread namespace, so editing this file can never
@@ -5741,7 +5741,7 @@
         const vSymbol = String(row?.contractName || "").includes("ETH") ? "ETH" : "BTC";
         const vSourceLot = vSymbol === "ETH" ? "0.1 ETH" : "0.01 BTC";
         const vDeltaLot = vSymbol === "ETH" ? "0.01 ETH" : "0.001 BTC";
-        return `<span class="rolling-demo-equalized-lot-hint" title="Lot sizes equalized: 1 ${vSymbol} CoinSwitch lot (${vSourceLot}) = ${escapeHtml(fmt(vFactor, 3))} Delta Exchange lots (${vDeltaLot}). This Delta position qty was scaled by ${escapeHtml(fmt(vFactor, 0))}Ãƒâ€” so both legs carry the same underlying exposure.">Ã¢â€°Ë†${escapeHtml(fmt(vFactor, 0))}Ãƒâ€”</span>`;
+        return `<span class="rolling-demo-equalized-lot-hint" title="Lot sizes equalized: 1 ${vSymbol} CoinSwitch lot (${vSourceLot}) = ${escapeHtml(fmt(vFactor, 3))} Delta Exchange lots (${vDeltaLot}). This Delta position qty was scaled by ${escapeHtml(fmt(vFactor, 0))}ÃƒÆ’Ã¢â‚¬â€ so both legs carry the same underlying exposure.">ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€ ${escapeHtml(fmt(vFactor, 0))}ÃƒÆ’Ã¢â‚¬â€</span>`;
     }
 
     function buildOpenPositionTotalsRowHtml(objTotals) {
@@ -6890,6 +6890,7 @@
         ids.hedgeExitPct,
         ids.hedgeQtyDelta,
         ids.hedgeLossRecoveryPct,
+        ids.hedgeCloseFutureOnSl,
         ids.futuresLadderStepPoints,
         ids.futuresLadderGridOffsetPoints,
         ids.futuresLadderOrderOffsetPoints,
@@ -8316,7 +8317,7 @@ ids.closedAltPrevPageButton?.addEventListener("click", function () {
                     renderOpenPositions(trackedPayload);
                 }
                 else {
-                    // Calendar Spread: keep futures rows too Ã¢â‚¬â€ filter the full
+                    // Calendar Spread: keep futures rows too ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â filter the full
                     // payload, not the options-only displayedPositions.
                     const arrRemaining = (Array.isArray(lastOpenPositionsPayload?.positions)
                         ? lastOpenPositionsPayload.positions
