@@ -1,5 +1,5 @@
 (function () {
-    // Option Hedged Futures client script — an independent copy of the Options Demo
+    // Option Hedged Futures client script Ã¢â‚¬â€ an independent copy of the Options Demo
     // script. The page variant is pinned here (instead of being read from a
     // shared body dataset) and every endpoint/WebSocket/localStorage reference
     // points at the Option Hedged Futures namespace, so editing this file can never
@@ -84,6 +84,7 @@
         hedgeEntryPct: document.getElementById("txtCalendarSpreadHedgePctEntry"),
         hedgeExitPct: document.getElementById("txtCalendarSpreadHedgePctExit"),
         hedgeQtyDelta: document.getElementById("chkCalendarSpreadHedgeQtyDelta"),
+        hedgeCloseFutureOnSl: document.getElementById("chkCalendarSpreadHedgeCloseFutureOnSl"),
         hedgeLossRecoveryPct: document.getElementById("txtCalendarSpreadHedgeLossRecovery"),
         futuresPositionsBody: document.getElementById("calendarSpreadFuturesOpenPositionsBody"),
         futuresClearButton: document.getElementById("btnCalendarSpreadFuturesClear"),
@@ -2331,6 +2332,7 @@
             calendarSpreadHedgeExitPct: "15",
             calendarSpreadHedgeQtyDelta: false,
             calendarSpreadHedgeLossRecoveryPct: "50",
+            calendarSpreadHedgeCloseFutureOnSl: false,
             futuresLadderStepPoints: "200",
             futuresLadderGridOffsetPoints: "50",
             futuresLadderOrderOffsetPoints: "100",
@@ -4149,6 +4151,7 @@
             calendarSpreadHedgeExitPct: getInputValue(ids.hedgeExitPct, "15"),
             calendarSpreadHedgeQtyDelta: getCheckboxValue(ids.hedgeQtyDelta, false),
             calendarSpreadHedgeLossRecoveryPct: getInputValue(ids.hedgeLossRecoveryPct, "50"),
+            calendarSpreadHedgeCloseFutureOnSl: getCheckboxValue(ids.hedgeCloseFutureOnSl, false),
             futuresLadderStepPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderStepPoints, 200, 1),
             futuresLadderGridOffsetPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderGridOffsetPoints, 50, 0),
             futuresLadderOrderOffsetPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderOrderOffsetPoints, 100, 0),
@@ -4284,6 +4287,7 @@
             setInputValue(ids.hedgeEntryPct, objUiState.calendarSpreadHedgeEntryPct ?? "20");
             setInputValue(ids.hedgeExitPct, objUiState.calendarSpreadHedgeExitPct ?? "15");
             setCheckboxValue(ids.hedgeQtyDelta, Boolean(objUiState.calendarSpreadHedgeQtyDelta));
+            setCheckboxValue(ids.hedgeCloseFutureOnSl, Boolean(objUiState.calendarSpreadHedgeCloseFutureOnSl));
             setInputValue(ids.hedgeLossRecoveryPct, objUiState.calendarSpreadHedgeLossRecoveryPct ?? "50");
             if (isFuturesScalperPage) {
                 setInputValue(ids.futuresLadderStepPoints, normalizeFuturesScalperLadderValue(objUiState.futuresLadderStepPoints, 200, 1));
@@ -5737,7 +5741,7 @@
         const vSymbol = String(row?.contractName || "").includes("ETH") ? "ETH" : "BTC";
         const vSourceLot = vSymbol === "ETH" ? "0.1 ETH" : "0.01 BTC";
         const vDeltaLot = vSymbol === "ETH" ? "0.01 ETH" : "0.001 BTC";
-        return `<span class="rolling-demo-equalized-lot-hint" title="Lot sizes equalized: 1 ${vSymbol} CoinSwitch lot (${vSourceLot}) = ${escapeHtml(fmt(vFactor, 3))} Delta Exchange lots (${vDeltaLot}). This Delta position qty was scaled by ${escapeHtml(fmt(vFactor, 0))}× so both legs carry the same underlying exposure.">≈${escapeHtml(fmt(vFactor, 0))}×</span>`;
+        return `<span class="rolling-demo-equalized-lot-hint" title="Lot sizes equalized: 1 ${vSymbol} CoinSwitch lot (${vSourceLot}) = ${escapeHtml(fmt(vFactor, 3))} Delta Exchange lots (${vDeltaLot}). This Delta position qty was scaled by ${escapeHtml(fmt(vFactor, 0))}Ãƒâ€” so both legs carry the same underlying exposure.">Ã¢â€°Ë†${escapeHtml(fmt(vFactor, 0))}Ãƒâ€”</span>`;
     }
 
     function buildOpenPositionTotalsRowHtml(objTotals) {
@@ -7205,6 +7209,13 @@ ids.closedAltFromDate?.addEventListener("change", function () {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to clear closed positions.", "danger");
         });
     });
+    ids.optionsClosedRefreshButton?.addEventListener("click", function () {
+        void loadOptionsClosedPositions().then(function () {
+            setStatus(ids.pageStatus, "Options closed positions refreshed.", "success");
+        }).catch(function (error) {
+            setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to refresh options closed positions.", "danger");
+        });
+    });
     ids.optionsClosedClearButton?.addEventListener("click", function () {
         const confirmed = window.confirm("Clear all Options Closed Positions for this demo page? Futures Closed Positions will be kept.");
         if (!confirmed) {
@@ -8298,7 +8309,7 @@ ids.closedAltPrevPageButton?.addEventListener("click", function () {
                     renderOpenPositions(trackedPayload);
                 }
                 else {
-                    // Option Hedged Futures: keep futures rows too — filter the full
+                    // Option Hedged Futures: keep futures rows too Ã¢â‚¬â€ filter the full
                     // payload, not the options-only displayedPositions.
                     const arrRemaining = (Array.isArray(lastOpenPositionsPayload?.positions)
                         ? lastOpenPositionsPayload.positions

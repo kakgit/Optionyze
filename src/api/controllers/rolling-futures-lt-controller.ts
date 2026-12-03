@@ -5802,6 +5802,7 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
         calendarSpreadHedgeExitPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeExitPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeExitPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeExitPct)),
         calendarSpreadHedgeQtyDelta: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeQtyDelta, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeQtyDelta)),
+        calendarSpreadHedgeCloseFutureOnSl: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl)),
         calendarSpreadHedgeLossRecoveryPct: String(Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct) || 50))),
         oppLegPct1: normalizeStringValue((objUiState as Record<string, unknown>).oppLegPct1, "50"),
         reEntryMethod1: normalizeStringValue((objUiState as Record<string, unknown>).reEntryMethod1, "newD"),
@@ -6265,6 +6266,7 @@ function normalizeProfileSaveInput(
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
         calendarSpreadHedgeExitPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeExitPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeExitPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeExitPct)),
         calendarSpreadHedgeQtyDelta: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeQtyDelta, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeQtyDelta)),
+        calendarSpreadHedgeCloseFutureOnSl: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl)),
         calendarSpreadHedgeLossRecoveryPct: String(Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct) || 50))),
         manualBtcQty: normalizeQtyLikeValue(objUiState.manualBtcQty, objDefaults.manualBtcQty),
         manualEthQty: normalizeQtyLikeValue(objUiState.manualEthQty, objDefaults.manualEthQty),
@@ -12180,6 +12182,79 @@ async function restoreCoveredMissingBuyHedgesAfterImport(
     return arrSavedPositions;
 }
 
+// When an option closes due to SL and the Manual Trader checkbox
+// 'Close Futures Hedge on Option SL' is enabled, immediately close its
+// linked Calendar Spread futures hedge (opened with openedReason
+// "calendar_hedge" referencing this option). Counterpart to the
+// loss-recovery gate below: if unchecked, hedges close only via the
+// pullback / loss-recovery engine. Toggle off safely restores prior behavior.
+async function closeLinkedCalendarSpreadFuturesHedge(
+    pUserId: string,
+    pStrategyCode: RollingFuturesLtStrategyCode,
+    pSelectedApiProfileId: string,
+    pProfile: RollingFuturesLtProfileRecord,
+    pOptionPosition: RollingFuturesLtImportedPositionRecord,
+    pTrackedPositions: RollingFuturesLtImportedPositionRecord[]
+): Promise<RollingFuturesLtImportedPositionRecord[]> {
+    if (!isCalendarSpreadPremiumTpStrategy(pStrategyCode)) {
+        return pTrackedPositions;
+    }
+    const objUiState = getMergedUiState(pProfile);
+    const bCloseHedgeOnSl = normalizeBooleanValue(
+        (objUiState as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl,
+        false
+    );
+    if (!bCloseHedgeOnSl) {
+        return pTrackedPositions;
+    }
+    const vOptionImportId = String(pOptionPosition.importId || "").trim();
+    if (!vOptionImportId) {
+        return pTrackedPositions;
+    }
+    const vHedgePosition = pTrackedPositions.find((objRow) => {
+        if (!isFutureContractSymbol(objRow.contractName)) {
+            return false;
+        }
+        const objHMeta = getTrackedOptionMetadata(objRow);
+        return String(objHMeta.openedReason || "").trim() === "calendar_hedge"
+            && String(objHMeta.hedgeImportId || "").trim() === vOptionImportId;
+    });
+    if (!vHedgePosition) {
+        return pTrackedPositions;
+    }
+    try {
+        await closeTrackedPositionOnDelta(
+            pUserId,
+            pStrategyCode,
+            pSelectedApiProfileId,
+            vHedgePosition,
+            "SL"
+        );
+    } catch (objCloseError) {
+        await logFuturesEvent(
+            pUserId,
+            pStrategyCode,
+            "manual_action",
+            "warning",
+            "Calendar Spread Hedge Close Failed",
+            `Failed to close futures hedge ${vHedgePosition.contractName} linked to SL-closed option ${pOptionPosition.contractName}: ${getErrorMessage(objCloseError, "")}`,
+            { contractName: vHedgePosition.contractName, linkedOption: pOptionPosition.contractName, reason: "hedge_close_on_option_sl_error" }
+        );
+        return pTrackedPositions;
+    }
+    const arrNext = pTrackedPositions.filter((objRow) => objRow.importId !== vHedgePosition.importId);
+    await logFuturesEvent(
+        pUserId,
+        pStrategyCode,
+        "future_closed",
+        "info",
+        "Calendar Spread Hedge Closed on Option SL",
+        `Closed futures hedge ${vHedgePosition.contractName} immediately after linked option ${pOptionPosition.contractName} hit SL.`,
+        { contractName: vHedgePosition.contractName, qty: vHedgePosition.qty, linkedOption: pOptionPosition.contractName, reason: "hedge_close_on_option_sl" }
+    );
+    return arrNext;
+}
+
 async function applyTriggeredOptionRule(
     pUserId: string,
     pStrategyCode: RollingFuturesLtStrategyCode,
@@ -12274,7 +12349,7 @@ async function applyTriggeredOptionRule(
         );
     let arrNextPositions = pTrackedPositions.filter((objRow) => objRow.importId !== pPosition.importId);
 
-    // SL-only: when one leg hits SL, close the opposite leg (CE↔PE, same expiry) too
+    // SL-only: when one leg hits SL, close the opposite leg (CEÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂPE, same expiry) too
     let vOppositeLegPosition: RollingFuturesLtImportedPositionRecord | undefined;
     let vOppositeLegClosePnl = 0;
     let vOppositeLegCloseCharge = 0;
@@ -12443,6 +12518,13 @@ async function applyTriggeredOptionRule(
             pPosition,
             vClosePnl,
             objCloseResult.placedAt
+        );
+    }
+    // Manual Trader checkbox 'Close Futures Hedge on Option SL': checked closes
+    // the linked hedge immediately (main path); unchecked closes the option only.
+    if (pReason === "sl") {
+        arrNextPositions = await closeLinkedCalendarSpreadFuturesHedge(
+            pUserId, pStrategyCode, pSelectedApiProfileId, pProfile, pPosition, arrNextPositions
         );
     }
     if (pReason === "sl" || pReason === "tp") {
@@ -13253,7 +13335,7 @@ async function findTriggeredTrackedOptions(
                 const vNowIso = new Date().toISOString();
                 const vSinceIso = String(objMetadata.pnlAboveBrokerageSince || "").trim();
                 if (!vSinceIso) {
-                    // First time above threshold Ã¢â‚¬â€ start the timer
+                    // First time above threshold ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â start the timer
                     arrUpdatedPositions.push({
                         ...objPosition,
                         metadata: optionMetadataToRecord({
@@ -13266,7 +13348,7 @@ async function findTriggeredTrackedOptions(
                 const vSinceMs = new Date(vSinceIso).getTime();
                 const vElapsedSecs = (Date.now() - vSinceMs) / 1000;
                 if (Number.isFinite(vElapsedSecs) && vElapsedSecs >= vTimerSecs) {
-                    // Timer expired Ã¢â‚¬â€ close the position
+                    // Timer expired ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â close the position
                     const vTimerDeltaRaw = Math.abs(Number(objTicker?.delta));
                     arrTriggered.push({
                         position: objPosition,
@@ -13285,10 +13367,10 @@ async function findTriggeredTrackedOptions(
                     });
                     continue;
                 }
-                // Timer still running Ã¢â‚¬â€ keep the position open
+                // Timer still running ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â keep the position open
                 continue;
             } else {
-                // PnL rose above threshold Ã¢â‚¬â€ reset the timer
+                // PnL rose above threshold ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â reset the timer
                 if (String(objMetadata.pnlAboveBrokerageSince || "").trim()) {
                     arrUpdatedPositions.push({
                         ...objPosition,
@@ -14404,7 +14486,7 @@ async function runFuturesScalperTriggerEngine(
             );
             objAutoTrade = {
                 status: "warning",
-                message: `${vIsPendingBuy ? "Red" : "Green"} box at ${vBoxLevel.toFixed(2)} Ã¢â‚¬â€ ${vIsPendingBuy ? "buy" : "sell"} order at ${objPending.orderPrice.toFixed(2)} cancelled. Waiting for the next trigger.`
+                message: `${vIsPendingBuy ? "Red" : "Green"} box at ${vBoxLevel.toFixed(2)} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ${vIsPendingBuy ? "buy" : "sell"} order at ${objPending.orderPrice.toFixed(2)} cancelled. Waiting for the next trigger.`
             };
         }
         else if (vIsPendingBuy ? (vPrice >= objPending.orderPrice) : (vPrice <= objPending.orderPrice)) {
@@ -14466,7 +14548,7 @@ async function runFuturesScalperTriggerEngine(
                     );
                     objAutoTrade = {
                         status: "success",
-                        message: `${bIsGreen ? "Green" : "Red"} box at ${vBoxLevel.toFixed(2)} Ã¢â‚¬â€ ${vArmSide === "buy" ? "buy" : "sell"} order armed at ${vOrderPrice.toFixed(2)}. Cancels ${vArmSide === "buy" ? "below" : "above"} ${(bIsGreen ? vTriggerLevel + objLadder.cancelOffsetPoints : vTriggerLevel - objLadder.cancelOffsetPoints).toFixed(2)}.`
+                        message: `${bIsGreen ? "Green" : "Red"} box at ${vBoxLevel.toFixed(2)} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ${vArmSide === "buy" ? "buy" : "sell"} order armed at ${vOrderPrice.toFixed(2)}. Cancels ${vArmSide === "buy" ? "below" : "above"} ${(bIsGreen ? vTriggerLevel + objLadder.cancelOffsetPoints : vTriggerLevel - objLadder.cancelOffsetPoints).toFixed(2)}.`
                     };
                 }
             }
@@ -15230,8 +15312,8 @@ async function syncRenkoPaperRuntimeAndMaybeAutoTradeInternal(
 
     // When EMA is enabled, only open on the first Renko box after a color flip
     // that is also on the correct side of the EMA:
-    //   - Renko above EMA + first Green after Red Ã¢â€ â€™ open
-    //   - Renko below EMA + first Red after Green Ã¢â€ â€™ open
+    //   - Renko above EMA + first Green after Red ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ open
+    //   - Renko below EMA + first Red after Green ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ open
     if (bEmaEnabled) {
         const vSelectedSymbol = normalizeSymbolValue(objUiState.symbol);
         const objEmaValues = normalizeOptionsScalperEmaRuntimeValues(objLatestRuntime.state?.optionsScalperEmaBySymbol);
@@ -16602,6 +16684,13 @@ async function applyTriggeredOptionRuleSurvivalOnly(
         pReason === "sl" ? "SL" : (pReason === "tp" ? "TP" : "CL")
     );
     let arrNextPositions = pTrackedPositions.filter((objRow) => objRow.importId !== pPosition.importId);
+    // Manual Trader checkbox 'Close Futures Hedge on Option SL': checked closes
+    // the linked hedge immediately; unchecked closes the option only.
+    if (pReason === "sl") {
+        arrNextPositions = await closeLinkedCalendarSpreadFuturesHedge(
+            pUserId, pStrategyCode, pSelectedApiProfileId, pProfile, pPosition, arrNextPositions
+        );
+    }
     const objMetadata = getTrackedOptionMetadata(pPosition);
     if (Boolean(objMetadata.reEnterEnabled) || pReason === "delta_diff_replace") {
         const objReEntry = await openTrackedOptionReEntry(
@@ -17114,9 +17203,9 @@ async function evaluateCalendarSpreadHedges(
         // so a suffix check for "CE" never matches. getTrackedOptionLegSide handles C-/P- prefixes.
         const vIsCe = getTrackedOptionLegSide(String(objPosition.contractName || "").trim()) === "ce";
         // Hedge side logic per user-specified table:
-        //   CE: Same Side → opposite of option; Opp Side → same as option
-        //   PE: Same Side → same as option; Opp Side → opposite of option
-        const vBaseHedgeAction: "BUY" | "SELL" = vSide; // same as option side (BUY→BUY, SELL→SELL)
+        //   CE: Same Side ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ opposite of option; Opp Side ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ same as option
+        //   PE: Same Side ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ same as option; Opp Side ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ opposite of option
+        const vBaseHedgeAction: "BUY" | "SELL" = vSide; // same as option side (BUYÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢BUY, SELLÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢SELL)
         const vOppositeHedgeAction: "BUY" | "SELL" = vSide === "BUY" ? "SELL" : "BUY"; // opposite of option side
         const bUseOppositeHedge = vIsCe === (vHedgeSide === "same");
         const vHedgeAction: "BUY" | "SELL" = bUseOppositeHedge ? vOppositeHedgeAction : vBaseHedgeAction;
@@ -25162,7 +25251,7 @@ export async function recalculateOptionsScalperRecoveryTotalPnl(req: Request, re
 }
 
 // ---------------------------------------------------------------------------
-// Calendar Spread (paper) strategy exports â€” fully independent of Options Demo.
+// Calendar Spread (paper) strategy exports ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â fully independent of Options Demo.
 //
 // Every function below is bound to the "calendar-spread" strategy code. Because
 // profiles, runtime, tracked positions, closed positions and events are all
