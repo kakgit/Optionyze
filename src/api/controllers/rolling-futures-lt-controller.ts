@@ -412,6 +412,12 @@ interface RollingFuturesLtOpenPositionsPayload {
     };
     neutralStatus: RollingFuturesLtNeutralStatus;
     closedFromDate: string;
+    futQtyRecovery?: {
+        multiType: string;
+        startQty: string;
+        loss2Recover: string;
+        nextQty: string;
+    };
     recoveryMetrics: {
         totalBrokerageToRecover: number;
         totalPnl: number;
@@ -540,11 +546,12 @@ function isCoveredLikeStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boo
         || pStrategyCode === "renko-options"
         || pStrategyCode === "options-scalper"
         || pStrategyCode === "straddle-demo"
-        || pStrategyCode === "calendar-spread";
+        || pStrategyCode === "calendar-spread"
+        || pStrategyCode === "option-hedged-futures";
 }
 
 function isOptionsScalperStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
-    return pStrategyCode === "options-scalper" || pStrategyCode === "straddle-demo" || pStrategyCode === "calendar-spread";
+    return pStrategyCode === "options-scalper" || pStrategyCode === "straddle-demo" || pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures";
 }
 
 function isPaperDemoStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
@@ -552,11 +559,11 @@ function isPaperDemoStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boole
 }
 
 function usesOptionsDemoManualTraderSettings(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
-    return pStrategyCode === "covered-options" || pStrategyCode === "options-scalper" || pStrategyCode === "calendar-spread";
+    return pStrategyCode === "covered-options" || pStrategyCode === "options-scalper" || pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures";
 }
 
 function supportsRenkoFeedStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
-    return pStrategyCode === "renko-options" || pStrategyCode === "options-scalper" || pStrategyCode === "calendar-spread";
+    return pStrategyCode === "renko-options" || pStrategyCode === "options-scalper" || pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures";
 }
 
 function supportsRenkoSettingsStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
@@ -567,12 +574,12 @@ function isStrangleOptionsStrategy(pStrategyCode: RollingFuturesLtStrategyCode):
     return pStrategyCode === "renko-options" || pStrategyCode === "straddle-demo";
 }
 
-// Calendar Spread dropped these five Manual Trader toggles from its page, so
-// their behaviour must be off for that strategy as well. Every engine read goes
+// Calendar Spread / Option Hedged Futures dropped these five Manual Trader toggles from their
+// pages, so their behaviour must be off for those strategies as well. Every engine read goes
 // through getMergedUiState()/normalizeProfileSaveInput(), so forcing the flags
 // there disables the behaviour without touching any other strategy.
 function isManualTraderToggleRemovedStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
-    return pStrategyCode === "calendar-spread";
+    return pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures";
 }
 
 function isCoveredOptionsStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
@@ -592,6 +599,9 @@ function getCoveredLikeStrategyLabel(pStrategyCode: RollingFuturesLtStrategyCode
     }
     if (pStrategyCode === "calendar-spread") {
         return "Calendar Spread";
+    }
+    if (pStrategyCode === "option-hedged-futures") {
+        return "Option Hedged Futures";
     }
     return "Covered Options";
 }
@@ -613,6 +623,9 @@ function getCoveredLikeLegText(pStrategyCode: RollingFuturesLtStrategyCode): str
     if (pStrategyCode === "straddle-demo") {
         return "straddle demo leg";
     }
+    if (pStrategyCode === "option-hedged-futures") {
+        return "option hedged futures leg";
+    }
     if (pStrategyCode === "calendar-spread") {
         return "calendar spread leg";
     }
@@ -626,6 +639,9 @@ function getCoveredLikePositionText(pStrategyCode: RollingFuturesLtStrategyCode)
     if (pStrategyCode === "straddle-demo") {
         return "straddle demo position";
     }
+    if (pStrategyCode === "option-hedged-futures") {
+        return "option hedged futures position";
+    }
     if (pStrategyCode === "calendar-spread") {
         return "calendar spread position";
     }
@@ -636,8 +652,8 @@ function normalizeOptionRowIndex(
     pStrategyCode: RollingFuturesLtStrategyCode,
     pValue: unknown
 ): 1 | 2 {
-    // Calendar-spread page exposes Row-1 only; force every row reference to 1.
-    if (pStrategyCode === "calendar-spread") {
+    // Calendar-spread / option-hedged-futures pages expose Row-1 only; force every row reference to 1.
+    if (pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures") {
         return 1;
     }
     return isCoveredLikeStrategy(pStrategyCode) && Number(pValue) === 2 ? 2 : 1;
@@ -902,7 +918,7 @@ async function runCoveredExecStrategyBatchPlacement(
             "info",
             "Exec Strategy Settings Snapshot",
             isCalendarSpreadPremiumTpStrategy(pStrategyCode)
-                ? `Server will execute Calendar Spread strategy with Row 1 ${String(objUiState.action1 || "").toUpperCase()} ${String(objUiState.legs1 || "").toUpperCase()} TP ${Number(objUiState.tpD1 || 0)}% / SL ${Number(objUiState.slD1 || 0)}% of premium.`
+                ? `Server will execute ${getCoveredLikeStrategyLabel(pStrategyCode)} strategy with Row 1 ${String(objUiState.action1 || "").toUpperCase()} ${String(objUiState.legs1 || "").toUpperCase()} TP ${Number(objUiState.tpD1 || 0)}% / SL ${Number(objUiState.slD1 || 0)}% of premium.`
                 : `Server will execute Covered strategy with Row 1 ${String(objUiState.action1 || "").toUpperCase()} ${String(objUiState.legs1 || "").toUpperCase()} TP ${Number(objUiState.tpD1 || 0).toFixed(2)} SL ${Number(objUiState.slD1 || 0).toFixed(2)}, Row 2 ${String(objUiState.action2 || "").toUpperCase()} ${String(objUiState.legs2 || "").toUpperCase()} TP ${Number(objUiState.tpD2 || 0).toFixed(2)} SL ${Number(objUiState.slD2 || 0).toFixed(2)}.`,
             {
                 reason: "exec_strategy_settings_snapshot",
@@ -2739,7 +2755,9 @@ function getOptionRowStateKeys(
     reD: string;
     tpD: string;
     slD: string;
+    oppLegPct: string;
     reEnter: string;
+    reEntryMethod: string;
 } {
     const vRowIndex = normalizeOptionRowIndex(pStrategyCode, pRowIndex);
     return {
@@ -2752,7 +2770,9 @@ function getOptionRowStateKeys(
         reD: `reD${vRowIndex}`,
         tpD: `tpD${vRowIndex}`,
         slD: `slD${vRowIndex}`,
-        reEnter: `reEnter${vRowIndex}`
+        oppLegPct: `oppLegPct${vRowIndex}`,
+        reEnter: `reEnter${vRowIndex}`,
+        reEntryMethod: `reEntryMethod${vRowIndex}`
     };
 }
 
@@ -2773,6 +2793,8 @@ function getDefaultOptionRowUiState(
         reD: bIsDual ? "0.25" : "0.53",
         tpD: bIsDual ? "0.12" : "0.25",
         slD: bIsDual ? "0.50" : "0.65",
+        oppLegPct: "50",
+        reEntryMethod: "newD",
         reEnter: usesOptionsDemoManualTraderSettings(pStrategyCode) || !supportsRenkoFeedStrategy(pStrategyCode)
     };
     if (isCoveredLikeStrategy(pStrategyCode) && vRowIndex === 1) {
@@ -2781,8 +2803,8 @@ function getDefaultOptionRowUiState(
         objDefaults.expiryMode = "6";
         objDefaults.newD = pStrategyCode === "covered-options" ? "0.27" : "0.33";
         objDefaults.reD = objDefaults.newD;
-        objDefaults.tpD = pStrategyCode === "covered-options" ? "0.14" : (pStrategyCode === "calendar-spread" ? "10" : "0.10");
-        objDefaults.slD = pStrategyCode === "covered-options" ? "0.54" : (pStrategyCode === "calendar-spread" ? "20" : "0.50");
+        objDefaults.tpD = pStrategyCode === "covered-options" ? "0.14" : (isCalendarSpreadPremiumTpStrategy(pStrategyCode) ? "10" : "0.10");
+        objDefaults.slD = pStrategyCode === "covered-options" ? "0.54" : (isCalendarSpreadPremiumTpStrategy(pStrategyCode) ? "20" : "0.50");
     }
     if (isCoveredLikeStrategy(pStrategyCode) && vRowIndex === 2) {
         objDefaults.action = pStrategyCode === "covered-options" ? "sell" : "buy";
@@ -2820,6 +2842,8 @@ function getNormalizedOptionRowUiState(
     reD: string;
     tpD: string;
     slD: string;
+    oppLegPct: string;
+    reEntryMethod: "newD" | "oppLegPct";
     reEnter: boolean;
 } {
     const vRowIndex = normalizeOptionRowIndex(pStrategyCode, pRowIndex);
@@ -2828,6 +2852,7 @@ function getNormalizedOptionRowUiState(
     const vExpiryMode = normalizeStringValue(pUiState[objKeys.expiryMode], String(objDefaults.expiryMode));
     const vRawAction = String(pUiState[objKeys.action] || objDefaults.action).trim().toLowerCase();
     const vAction = vRawAction === "buy" || vRawAction === "sell" || vRawAction === "none" ? vRawAction : "sell";
+    const vRawReEntryMethod = String(pUiState[objKeys.reEntryMethod] || objDefaults.reEntryMethod || "newD").trim().toLowerCase();
     return {
         rowIndex: vRowIndex,
         action: vAction,
@@ -2845,6 +2870,8 @@ function getNormalizedOptionRowUiState(
         slD: isCalendarSpreadPremiumTpStrategy(pStrategyCode)
             ? String(normalizeCalendarSpreadSlPctValue(pUiState[objKeys.slD] ?? objDefaults.slD) ?? normalizeCalendarSpreadSlPctValue(objDefaults.slD) ?? "20")
             : normalizeStringValue(pUiState[objKeys.slD], String(objDefaults.slD)),
+        oppLegPct: String(Math.max(1, Math.min(100, Math.floor(Number(pUiState[objKeys.oppLegPct] ?? objDefaults.oppLegPct ?? 50) || 50)))),
+        reEntryMethod: (vRawReEntryMethod === "opplegpct" || vRawReEntryMethod === "opp_leg_pct" || vRawReEntryMethod === "opp-leg-pct" || vRawReEntryMethod === "opp") ? "oppLegPct" : "newD",
         reEnter: (supportsRenkoFeedStrategy(pStrategyCode) && !usesOptionsDemoManualTraderSettings(pStrategyCode))
             ? false
             : normalizeBooleanValue(pUiState[objKeys.reEnter], Boolean(objDefaults.reEnter))
@@ -2905,6 +2932,9 @@ function getDefaultManualTraderUiState(
         bsFutQty: "1",
         // Calendar Spread Futures qty (calendar-spread page only, persisted like other controls).
         calendarSpreadFutQty: "1",
+        calendarSpreadFutQtyMultiType: "step",
+        calendarSpreadFutLoss2Recover: "0",
+        calendarSpreadFutNextQty: "1",
         // Calendar Spread Hedge controls (calendar-spread page only, persisted like other controls).
         calendarSpreadHedgeType: "futures",
         calendarSpreadHedgeSide: "opp",
@@ -2913,8 +2943,6 @@ function getDefaultManualTraderUiState(
         calendarSpreadHedgeQtyDelta: false,
         calendarSpreadHedgeLossRecoveryPct: "50",
         // Calendar Spread re-entry method defaults (calendar-spread page only).
-        oppLegPct1: "50",
-        reEntryMethod1: "newD",
         manualBtcQty: "1",
         manualEthQty: "1",
         manualXautQty: "1",
@@ -3770,12 +3798,14 @@ function isCalendarSpreadT2BuyPositionExpiringToday(pPosition: RollingFuturesLtI
 
 // Closes expiring DAILY T+2 BUY positions one hour before Delta settlement and
 // immediately reopens a fresh T+2 contract using the Row 2 Manual Trader
-// settings. Scoped to Calendar Spread only, and never throws: a failed rollover
-// leaves the original position untouched so it can be retried on the next pass.
+// settings. Scoped to Calendar Spread / Option Hedged Futures via pStrategyCode,
+// and never throws: a failed rollover leaves the original position untouched so
+// it can be retried on the next pass.
 async function processCalendarSpreadT2BuyRollover(
     pUserId: string,
     pProfile: RollingFuturesLtProfileRecord,
-    pPositions: RollingFuturesLtImportedPositionRecord[]
+    pPositions: RollingFuturesLtImportedPositionRecord[],
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): Promise<RollingFuturesLtImportedPositionRecord[]> {
     const objUiState = getMergedUiState(pProfile);
     if (!normalizeBooleanValue(objUiState.autoRolloverT2BuyEnabled, true)) {
@@ -3790,8 +3820,8 @@ async function processCalendarSpreadT2BuyRollover(
     }
 
     const vSymbol = normalizeSymbolValue(objUiState.symbol);
-    const objRowState = getNormalizedOptionRowUiState(objUiState, "calendar-spread", 2);
-    const vRolloverLockKey = `${getManualFutureOrderLockKey(pUserId, "calendar-spread")}::t2-buy-rollover`;
+    const objRowState = getNormalizedOptionRowUiState(objUiState, pStrategyCode, 2);
+    const vRolloverLockKey = `${getManualFutureOrderLockKey(pUserId, pStrategyCode)}::t2-buy-rollover`;
     if (gAutoTraderCycleLocks.has(vRolloverLockKey)) {
         return pPositions;
     }
@@ -3806,10 +3836,10 @@ async function processCalendarSpreadT2BuyRollover(
                 // Close first, at the live exit price (best bid for a long).
                 const objClosed = await closeOptionsScalperPaperPosition(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     objPosition
                 );
-                await appendOptionsScalperPaperClosedPositions(pUserId, "calendar-spread", [objClosed]);
+                await appendOptionsScalperPaperClosedPositions(pUserId, pStrategyCode, [objClosed]);
 
                 const vRowAction = String(objRowState.action || "buy").trim().toLowerCase() === "sell" ? "sell" : "buy";
                 const vRowLeg = String(objRowState.legs || "ce").trim().toLowerCase() === "pe" ? "pe" : "ce";
@@ -3820,10 +3850,10 @@ async function processCalendarSpreadT2BuyRollover(
                 // Persist the close BEFORE re-entering, otherwise the duplicate
                 // contract guard re-reads the still-stored closed position and
                 // rejects the re-entry as "already active in Open Positions".
-                await replaceRollingFuturesLtImportedPositions(pUserId, "calendar-spread", arrAfterClose);
+                await replaceRollingFuturesLtImportedPositions(pUserId, pStrategyCode, arrAfterClose);
                 const objPaperOpen = await buildOptionsScalperPaperOptionOpen(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     pProfile,
                     {
                         action: vRowAction,
@@ -3846,7 +3876,7 @@ async function processCalendarSpreadT2BuyRollover(
                 ];
                 await logFuturesEvent(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     "option_closed",
                     "success",
                     "T+2 Buy Rollover Closed",
@@ -3855,7 +3885,7 @@ async function processCalendarSpreadT2BuyRollover(
                 );
                 await logFuturesEvent(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     "option_opened",
                     "success",
                     "T+2 Buy Rollover Reopened",
@@ -3867,7 +3897,7 @@ async function processCalendarSpreadT2BuyRollover(
                 // Keep the original position so the next cycle can retry.
                 await logFuturesEvent(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     "engine_error",
                     "warning",
                     "T+2 Buy Rollover Skipped",
@@ -3921,7 +3951,8 @@ function isCalendarSpreadPositionOverLossLimit(
 async function processCalendarSpreadLossReenter(
     pUserId: string,
     pProfile: RollingFuturesLtProfileRecord,
-    pPositions: RollingFuturesLtImportedPositionRecord[]
+    pPositions: RollingFuturesLtImportedPositionRecord[],
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): Promise<RollingFuturesLtImportedPositionRecord[]> {
     const objUiState = getMergedUiState(pProfile);
     if (!normalizeBooleanValue(objUiState.autoReenterOnLossEnabled, false)) {
@@ -3937,7 +3968,7 @@ async function processCalendarSpreadLossReenter(
         return pPositions;
     }
 
-    const vLockKey = `${getManualFutureOrderLockKey(pUserId, "calendar-spread")}::loss-reenter`;
+    const vLockKey = `${getManualFutureOrderLockKey(pUserId, pStrategyCode)}::loss-reenter`;
     if (gAutoTraderCycleLocks.has(vLockKey)) {
         return pPositions;
     }
@@ -3946,28 +3977,28 @@ async function processCalendarSpreadLossReenter(
         const vSymbol = normalizeSymbolValue(objUiState.symbol);
         let arrWorking = pPositions;
         // Keep any re-entries already queued by an earlier failed attempt.
-        const arrPendingReentries: CalendarSpreadPendingReentry[] = await getCalendarSpreadPendingReentries(pUserId, pProfile);
+        const arrPendingReentries: CalendarSpreadPendingReentry[] = await getCalendarSpreadPendingReentries(pUserId, pProfile, pStrategyCode);
         for (const objPosition of arrBreached) {
             if (!arrWorking.some((objRow) => objRow.importId === objPosition.importId)) {
                 continue;
             }
             // Resolve the re-entry settings up front so the catch block can queue
             // them verbatim if the close succeeded but the reopen failed.
-            const objRowInput = buildCalendarSpreadRowOpenInput(pProfile, objPosition, arrWorking);
+            const objRowInput = buildCalendarSpreadRowOpenInput(pProfile, objPosition, arrWorking, pStrategyCode);
             const vRowIndex = objRowInput.rowIndex;
             const vRowAction = objRowInput.action;
             const vRowLeg = objRowInput.legSide;
             const vRowExpiryMode = objRowInput.expiryMode;
             const vRowExpiryDate = objRowInput.expiryDate;
             try {
-                const objClosed = await closeOptionsScalperPaperPosition(pUserId, "calendar-spread", objPosition);
-                await appendOptionsScalperPaperClosedPositions(pUserId, "calendar-spread", [objClosed]);
+                const objClosed = await closeOptionsScalperPaperPosition(pUserId, pStrategyCode, objPosition);
+                await appendOptionsScalperPaperClosedPositions(pUserId, pStrategyCode, [objClosed]);
                 arrWorking = arrWorking.filter((objRow) => objRow.importId !== objPosition.importId);
                 // Persist the close BEFORE re-entering. buildOptionsScalperPaperOptionOpen
                 // re-reads tracked positions from the store to enforce the duplicate
                 // contract guard, so the closed contract must already be gone or the
                 // re-entry is rejected as "already active in Open Positions".
-                await replaceRollingFuturesLtImportedPositions(pUserId, "calendar-spread", arrWorking);
+                await replaceRollingFuturesLtImportedPositions(pUserId, pStrategyCode, arrWorking);
 
                 if (vRowAction === "none") {
                     continue;
@@ -3975,7 +4006,7 @@ async function processCalendarSpreadLossReenter(
 
                 const objPaperOpen = await buildOptionsScalperPaperOptionOpen(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     pProfile,
                     {
                         action: vRowAction,
@@ -3994,12 +4025,12 @@ async function processCalendarSpreadLossReenter(
                 );
                 arrWorking = [...arrWorking, objPaperOpen.position];
                 await logFuturesEvent(
-                    pUserId, "calendar-spread", "option_closed", "warning", "Loss Limit Closed",
+                    pUserId, pStrategyCode, "option_closed", "warning", "Loss Limit Closed",
                     `Closed ${objPosition.contractName} after its live loss reached ${Math.abs(vThreshold).toFixed(2)} USD.`,
                     { symbol: vSymbol, contractName: objPosition.contractName, reason: "loss_limit_close" }
                 );
                 await logFuturesEvent(
-                    pUserId, "calendar-spread", "option_opened", "success", "Loss Limit Re-entered",
+                    pUserId, pStrategyCode, "option_opened", "success", "Loss Limit Re-entered",
                     `Re-entered ${vRowAction.toUpperCase()} ${vRowLeg.toUpperCase()} from Row ${vRowIndex} settings after the loss limit closed.`,
                     { symbol: vSymbol, contractName: objPaperOpen.position.contractName, rowIndex: vRowIndex, reason: "loss_limit_reenter" }
                 );
@@ -4010,7 +4041,8 @@ async function processCalendarSpreadLossReenter(
                     Number(objPosition.pnl || 0),
                     vThreshold,
                     arrWorking,
-                    "re_entered"
+                    "re_entered",
+                    pStrategyCode
                 );
             }
             catch (objError) {
@@ -4029,7 +4061,7 @@ async function processCalendarSpreadLossReenter(
                     createdAt: new Date().toISOString()
                 });
                 await logFuturesEvent(
-                    pUserId, "calendar-spread", "engine_error", "error", "Loss Limit Re-entry Failed",
+                    pUserId, pStrategyCode, "engine_error", "error", "Loss Limit Re-entry Failed",
                     `${getErrorMessage(objError, "Unable to re-enter after the loss limit closed the position.")} The re-entry is queued and will be retried automatically.`,
                     { symbol: vSymbol, contractName: objPosition.contractName, reason: "loss_limit_reenter_error" }
                 );
@@ -4040,11 +4072,12 @@ async function processCalendarSpreadLossReenter(
                     Number(objPosition.pnl || 0),
                     vThreshold,
                     arrWorking,
-                    "reenter_pending"
+                    "reenter_pending",
+                    pStrategyCode
                 );
             }
         }
-        await saveCalendarSpreadPendingReentries(pUserId, pProfile, arrPendingReentries);
+        await saveCalendarSpreadPendingReentries(pUserId, pProfile, arrPendingReentries, pStrategyCode);
         return arrWorking;
     }
     finally {
@@ -4071,9 +4104,10 @@ interface CalendarSpreadPendingReentry {
 
 function getCalendarSpreadPendingReentries(
     pUserId: string,
-    pProfile: RollingFuturesLtProfileRecord
+    pProfile: RollingFuturesLtProfileRecord,
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): Promise<CalendarSpreadPendingReentry[]> {
-    return loadRollingFuturesLtRuntime(pUserId, "calendar-spread").then((objRuntime) => {
+    return loadRollingFuturesLtRuntime(pUserId, pStrategyCode).then((objRuntime) => {
         const arrPending = (objRuntime?.state as { pendingLossReentries?: unknown } | undefined)?.pendingLossReentries;
         return Array.isArray(arrPending)
             ? arrPending.filter((objRow): objRow is CalendarSpreadPendingReentry => Boolean(objRow) && typeof objRow === "object")
@@ -4084,9 +4118,10 @@ function getCalendarSpreadPendingReentries(
 async function saveCalendarSpreadPendingReentries(
     pUserId: string,
     pProfile: RollingFuturesLtProfileRecord,
-    pPending: CalendarSpreadPendingReentry[]
+    pPending: CalendarSpreadPendingReentry[],
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): Promise<void> {
-    const objRuntime = await loadRollingFuturesLtRuntime(pUserId, "calendar-spread");
+    const objRuntime = await loadRollingFuturesLtRuntime(pUserId, pStrategyCode);
     const objState = {
         ...((objRuntime?.state && typeof objRuntime.state === "object") ? objRuntime.state : {})
     } as Record<string, unknown>;
@@ -4097,9 +4132,9 @@ async function saveCalendarSpreadPendingReentries(
         delete objState.pendingLossReentries;
     }
     await saveRollingFuturesLtRuntime({
-        ...(objRuntime || getDefaultRollingFuturesLtRuntime(pUserId, "calendar-spread")),
+        ...(objRuntime || getDefaultRollingFuturesLtRuntime(pUserId, pStrategyCode)),
         userId: pUserId,
-        strategyCode: "calendar-spread",
+        strategyCode: pStrategyCode,
         state: objState
     });
 }
@@ -4109,13 +4144,14 @@ async function saveCalendarSpreadPendingReentries(
 async function retryCalendarSpreadPendingReentries(
     pUserId: string,
     pProfile: RollingFuturesLtProfileRecord,
-    pPositions: RollingFuturesLtImportedPositionRecord[]
+    pPositions: RollingFuturesLtImportedPositionRecord[],
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): Promise<RollingFuturesLtImportedPositionRecord[]> {
-    const arrPending = await getCalendarSpreadPendingReentries(pUserId, pProfile);
+    const arrPending = await getCalendarSpreadPendingReentries(pUserId, pProfile, pStrategyCode);
     if (!arrPending.length) {
         return pPositions;
     }
-    const vRetryLockKey = `${getManualFutureOrderLockKey(pUserId, "calendar-spread")}::loss-reenter-retry`;
+    const vRetryLockKey = `${getManualFutureOrderLockKey(pUserId, pStrategyCode)}::loss-reenter-retry`;
     if (gAutoTraderCycleLocks.has(vRetryLockKey)) {
         return pPositions;
     }
@@ -4131,7 +4167,7 @@ async function retryCalendarSpreadPendingReentries(
 
                 const objPaperOpen = await buildOptionsScalperPaperOptionOpen(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     pProfile,
                     {
                         action: objPending.action,
@@ -4150,11 +4186,11 @@ async function retryCalendarSpreadPendingReentries(
                 );
                 arrWorking = await replaceRollingFuturesLtImportedPositions(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     [...arrWorking, objPaperOpen.position]
                 );
                 await logFuturesEvent(
-                    pUserId, "calendar-spread", "option_opened", "success", "Loss Limit Re-entered",
+                    pUserId, pStrategyCode, "option_opened", "success", "Loss Limit Re-entered",
                     `Re-entered ${objPending.action.toUpperCase()} ${objPending.legSide.toUpperCase()} from Row ${objPending.rowIndex} settings on retry.`,
                     { contractName: objPaperOpen.position.contractName, rowIndex: objPending.rowIndex, reason: "loss_limit_reenter_retry" }
                 );
@@ -4164,7 +4200,7 @@ async function retryCalendarSpreadPendingReentries(
                 arrStillPending.push(objPending);
             }
         }
-        await saveCalendarSpreadPendingReentries(pUserId, pProfile, arrStillPending);
+        await saveCalendarSpreadPendingReentries(pUserId, pProfile, arrStillPending, pStrategyCode);
         return arrWorking;
     }
     finally {
@@ -4174,14 +4210,15 @@ async function retryCalendarSpreadPendingReentries(
 
 // Pushes the loss-limit alert to Optionyze Mobile. The data payload carries the
 // page route and a snapshot of the open positions so tapping the notification
-// deep-links straight to Calendar Spread with the positions already rendered.
+// deep-links straight to the originating page with the positions already rendered.
 function sendCalendarSpreadLossAlertPush(
     pUserId: string,
     pPosition: RollingFuturesLtImportedPositionRecord,
     pLivePnl: number,
     pThreshold: number,
     pOpenPositions: RollingFuturesLtImportedPositionRecord[],
-    pNextAction: "re_entered" | "reenter_pending"
+    pNextAction: "re_entered" | "reenter_pending",
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): void {
     const vSnapshot = pOpenPositions
         .filter((objRow) => !isTrackedPositionInactive(objRow))
@@ -4194,17 +4231,20 @@ function sendCalendarSpreadLossAlertPush(
             pnl: Number(objRow.pnl || 0)
         }));
     const vLossText = Math.abs(Number(pLivePnl || 0)).toFixed(2);
+    const vStrategyLabel = getCoveredLikeStrategyLabel(pStrategyCode);
+    const vPageRoute = pStrategyCode === "option-hedged-futures" ? "/option-hedged-futures" : "/calendar-spread";
+    const vPushType = pStrategyCode === "option-hedged-futures" ? "option_hedged_futures_loss_alert" : "calendar_spread_loss_alert";
     void sendMobilePushToAccount(pUserId, {
-        title: "Calendar Spread - Loss Limit Hit",
+        title: `${vStrategyLabel} - Loss Limit Hit`,
         message: `${pPosition.contractName} is down ${vLossText} USD (limit ${Math.abs(pThreshold).toFixed(2)} USD). ${pNextAction === "re_entered" ? "Position re-entered from Row settings." : "Re-entry queued and retrying."} Tap to view open positions.`,
         data: {
-            type: "calendar_spread_loss_alert",
-            strategyCode: "calendar-spread",
+            type: vPushType,
+            strategyCode: pStrategyCode,
             // Deep link: tapping the notification opens this page with the alert
             // context in the query string so the page can surface it.
-            route: "/calendar-spread",
-            url: `/calendar-spread?alert=loss&contract=${encodeURIComponent(String(pPosition.contractName || "").trim())}&loss=${encodeURIComponent(vLossText)}&next=${encodeURIComponent(pNextAction)}`,
-            webUrl: `/calendar-spread?alert=loss&contract=${encodeURIComponent(String(pPosition.contractName || "").trim())}&loss=${encodeURIComponent(vLossText)}&next=${encodeURIComponent(pNextAction)}`,
+            route: vPageRoute,
+            url: `${vPageRoute}?alert=loss&contract=${encodeURIComponent(String(pPosition.contractName || "").trim())}&loss=${encodeURIComponent(vLossText)}&next=${encodeURIComponent(pNextAction)}`,
+            webUrl: `${vPageRoute}?alert=loss&contract=${encodeURIComponent(String(pPosition.contractName || "").trim())}&loss=${encodeURIComponent(vLossText)}&next=${encodeURIComponent(pNextAction)}`,
             contractName: String(pPosition.contractName || "").trim(),
             side: String(pPosition.side || "").trim().toUpperCase(),
             loss: vLossText,
@@ -4216,11 +4256,11 @@ function sendCalendarSpreadLossAlertPush(
     }).then((objResult) => {
         if (objResult.failedCount > 0) {
             console.warn(
-                `[mobile-push] ${objResult.failedCount}/${objResult.tokenCount} calendar spread loss alerts failed for account ${pUserId}.`
+                `[mobile-push] ${objResult.failedCount}/${objResult.tokenCount} ${pStrategyCode} loss alerts failed for account ${pUserId}.`
             );
         }
     }).catch((objError) => {
-        console.error(`[mobile-push] calendar spread loss alert failed for account ${pUserId}:`, objError);
+        console.error(`[mobile-push] ${pStrategyCode} loss alert failed for account ${pUserId}:`, objError);
     });
 }
 
@@ -4230,7 +4270,8 @@ function sendCalendarSpreadLossAlertPush(
 function buildCalendarSpreadRowOpenInput(
     pProfile: RollingFuturesLtProfileRecord,
     pPosition: RollingFuturesLtImportedPositionRecord,
-    pAllPositions: RollingFuturesLtImportedPositionRecord[]
+    pAllPositions: RollingFuturesLtImportedPositionRecord[],
+    pStrategyCode: RollingFuturesLtStrategyCode = "calendar-spread"
 ): {
     rowIndex: 1 | 2;
     action: "buy" | "sell" | "none";
@@ -4245,7 +4286,7 @@ function buildCalendarSpreadRowOpenInput(
 } {
     const objUiState = getMergedUiState(pProfile);
     const vRowIndex = getTrackedOptionRowIndexForUi(pPosition, objUiState);
-    const objRowState = getNormalizedOptionRowUiState(objUiState, "calendar-spread", vRowIndex);
+    const objRowState = getNormalizedOptionRowUiState(objUiState, pStrategyCode, vRowIndex);
     const vLeg = String(objRowState.legs || "ce").trim().toLowerCase() === "pe" ? "pe" : "ce";
     const vRawAction = String(objRowState.action || pPosition.side || "none").trim().toLowerCase();
     const vAction = vRawAction === "buy" || vRawAction === "sell" || vRawAction === "none" ? vRawAction : "sell";
@@ -4253,7 +4294,7 @@ function buildCalendarSpreadRowOpenInput(
         ? String(objRowState.expiryMode || "5").trim()
         : "5") as "1" | "2" | "4" | "5" | "6" | "7";
     // Compute target premium from opposite leg LTP x % Premium of Opp Leg
-    const vOppLegPct = Math.max(1, Math.min(100, Number((objRowState as any).oppLegPct || 50)));
+    const vOppLegPct = Math.max(1, Math.min(100, Number(objRowState.oppLegPct || 50)));
     const vOppLeg = vLeg === "ce" ? "pe" : "ce";
     const vOppPosition = pAllPositions.find((objPos: RollingFuturesLtImportedPositionRecord) => {
         return getTrackedOptionLegSide(objPos.contractName) === vOppLeg;
@@ -4512,7 +4553,7 @@ function normalizeCalendarSpreadTpPctValue(pValue: unknown): number | null {
 }
 
 function isCalendarSpreadPremiumTpStrategy(pStrategyCode: RollingFuturesLtStrategyCode): boolean {
-    return pStrategyCode === "calendar-spread";
+    return pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures";
 }
 
 // Calendar Spread premium TP: SELL closes when LTP falls to (or below)
@@ -4559,6 +4600,12 @@ function normalizeCalendarSpreadHedgeTypeValue(pValue: unknown): string {
         return vRaw;
     }
     return "futures";
+}
+
+function normalizeFuturesQtyMultiTypeValue(pValue: unknown): string {
+    const vRaw = String(pValue ?? "").trim().toLowerCase();
+    if (vRaw === "martingale") { return "martingale"; }
+    return "step";
 }
 
 function normalizeCalendarSpreadHedgeSideValue(pValue: unknown): string {
@@ -5797,6 +5844,9 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         manualFutOrderType: String(objUiState.manualFutOrderType || "market_order").trim() === "limit_order" ? "limit_order" : "market_order",
         bsFutQty: normalizeStringValue(objUiState.bsFutQty, String(objDefaults.bsFutQty)),
         calendarSpreadFutQty: normalizeStringValue((objUiState as Record<string, unknown>).calendarSpreadFutQty ?? objUiState.bsFutQty, String((objDefaults as Record<string, unknown>).calendarSpreadFutQty ?? "1")),
+        calendarSpreadFutQtyMultiType: normalizeFuturesQtyMultiTypeValue((objUiState as Record<string, unknown>).calendarSpreadFutQtyMultiType ?? (objDefaults as Record<string, unknown>).calendarSpreadFutQtyMultiType),
+        calendarSpreadFutLoss2Recover: String(Math.max(0, Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? (objDefaults as Record<string, unknown>).calendarSpreadFutLoss2Recover) || 0)),
+        calendarSpreadFutNextQty: normalizeQtyLikeValue((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? (objUiState as Record<string, unknown>).calendarSpreadFutQty, (objDefaults as Record<string, unknown>).calendarSpreadFutNextQty ?? "1"),
         calendarSpreadHedgeType: normalizeCalendarSpreadHedgeTypeValue((objUiState as Record<string, unknown>).calendarSpreadHedgeType ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeType),
         calendarSpreadHedgeSide: normalizeCalendarSpreadHedgeSideValue((objUiState as Record<string, unknown>).calendarSpreadHedgeSide ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeSide),
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
@@ -5804,8 +5854,6 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         calendarSpreadHedgeQtyDelta: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeQtyDelta, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeQtyDelta)),
         calendarSpreadHedgeCloseFutureOnSl: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl, Boolean((objDefaults as Record<string, unknown>).calendarSpreadHedgeCloseFutureOnSl)),
         calendarSpreadHedgeLossRecoveryPct: String(Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct) || 50))),
-        oppLegPct1: normalizeStringValue((objUiState as Record<string, unknown>).oppLegPct1, "50"),
-        reEntryMethod1: normalizeStringValue((objUiState as Record<string, unknown>).reEntryMethod1, "newD"),
         manualBtcQty: normalizeQtyLikeValue(objUiState.manualBtcQty, objDefaults.manualBtcQty),
         manualEthQty: normalizeQtyLikeValue(objUiState.manualEthQty, objDefaults.manualEthQty),
         manualXautQty: normalizeQtyLikeValue(objUiState.manualXautQty, objDefaults.manualXautQty),
@@ -5965,7 +6013,7 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         closedFromDate: String(objUiState.closedFromDate || "").trim(),
         closedToDate: String(objUiState.closedToDate || "").trim()
     };
-    [1, ...((isCoveredLikeStrategy(pProfile.strategyCode) && pProfile.strategyCode !== "calendar-spread") ? [2] : [])].forEach((vRowIndex) => {
+    [1, ...((isCoveredLikeStrategy(pProfile.strategyCode) && pProfile.strategyCode !== "calendar-spread" && pProfile.strategyCode !== "option-hedged-futures") ? [2] : [])].forEach((vRowIndex) => {
         const objRowState = getNormalizedOptionRowUiState(objUiState, pProfile.strategyCode, vRowIndex);
         const objKeys = getOptionRowStateKeys(pProfile.strategyCode, vRowIndex);
         objMergedUiState[objKeys.action] = objRowState.action;
@@ -5977,6 +6025,8 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         objMergedUiState[objKeys.reD] = objRowState.reD;
         objMergedUiState[objKeys.tpD] = objRowState.tpD;
         objMergedUiState[objKeys.slD] = objRowState.slD;
+        objMergedUiState[objKeys.oppLegPct] = objRowState.oppLegPct;
+        objMergedUiState[objKeys.reEntryMethod] = objRowState.reEntryMethod;
         objMergedUiState[objKeys.reEnter] = objRowState.reEnter;
     });
     return objMergedUiState;
@@ -6261,6 +6311,9 @@ function normalizeProfileSaveInput(
         manualFutOrderType: String(objUiState.manualFutOrderType || "market_order").trim() === "limit_order" ? "limit_order" : "market_order",
         bsFutQty: normalizeStringValue(objUiState.bsFutQty, String(objDefaults.bsFutQty)),
         calendarSpreadFutQty: normalizeStringValue((objUiState as Record<string, unknown>).calendarSpreadFutQty ?? objUiState.bsFutQty, String((objDefaults as Record<string, unknown>).calendarSpreadFutQty ?? "1")),
+        calendarSpreadFutQtyMultiType: normalizeFuturesQtyMultiTypeValue((objUiState as Record<string, unknown>).calendarSpreadFutQtyMultiType ?? (objDefaults as Record<string, unknown>).calendarSpreadFutQtyMultiType),
+        calendarSpreadFutLoss2Recover: String(Math.max(0, Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? (objDefaults as Record<string, unknown>).calendarSpreadFutLoss2Recover) || 0)),
+        calendarSpreadFutNextQty: normalizeQtyLikeValue((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? (objUiState as Record<string, unknown>).calendarSpreadFutQty, (objDefaults as Record<string, unknown>).calendarSpreadFutNextQty ?? "1"),
         calendarSpreadHedgeType: normalizeCalendarSpreadHedgeTypeValue((objUiState as Record<string, unknown>).calendarSpreadHedgeType ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeType),
         calendarSpreadHedgeSide: normalizeCalendarSpreadHedgeSideValue((objUiState as Record<string, unknown>).calendarSpreadHedgeSide ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeSide),
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
@@ -6325,15 +6378,15 @@ function normalizeProfileSaveInput(
         // profiles cannot re-enable T+2 rollover, qty linking, loss re-entry or
         // lot increment. Other strategies keep their existing behaviour.
         autoRolloverT2BuyEnabled: false,
-        linkRowQtyToMultiplier: pStrategyCode === "calendar-spread"
+        linkRowQtyToMultiplier: (pStrategyCode === "calendar-spread" || pStrategyCode === "option-hedged-futures")
             ? false
             : true,
         autoReenterOnLossEnabled: false,
         lossReenterThreshold: "1000",
-        buyHedgeSellPremiumGate: (isStrangleOptionsStrategy(pStrategyCode) || pStrategyCode === "calendar-spread")
+        buyHedgeSellPremiumGate: (isStrangleOptionsStrategy(pStrategyCode) || isCalendarSpreadPremiumTpStrategy(pStrategyCode))
             ? false
             : normalizeBooleanValue(objUiState.buyHedgeSellPremiumGate, Boolean(objDefaults.buyHedgeSellPremiumGate)),
-        buyHedgeSellPremiumPct: (isStrangleOptionsStrategy(pStrategyCode) || pStrategyCode === "calendar-spread")
+        buyHedgeSellPremiumPct: (isStrangleOptionsStrategy(pStrategyCode) || isCalendarSpreadPremiumTpStrategy(pStrategyCode))
             ? "1"
             : normalizeStringValue(objUiState.buyHedgeSellPremiumPct, String(objDefaults.buyHedgeSellPremiumPct)),
         strangleDeltaDiffReplaceEnabled: isStrangleOptionsStrategy(pStrategyCode)
@@ -6460,7 +6513,7 @@ function normalizeProfileSaveInput(
         closedFromDate: String(objUiState.closedFromDate || "").trim(),
         closedToDate: String(objUiState.closedToDate || "").trim()
     };
-    [1, ...((isCoveredLikeStrategy(pStrategyCode) && pStrategyCode !== "calendar-spread") ? [2] : [])].forEach((vRowIndex) => {
+    [1, ...((isCoveredLikeStrategy(pStrategyCode) && pStrategyCode !== "calendar-spread" && pStrategyCode !== "option-hedged-futures") ? [2] : [])].forEach((vRowIndex) => {
         const objRowState = getNormalizedOptionRowUiState(objUiState, pStrategyCode, vRowIndex);
         const objKeys = getOptionRowStateKeys(pStrategyCode, vRowIndex);
         objNormalizedUiState[objKeys.action] = objRowState.action;
@@ -6472,6 +6525,8 @@ function normalizeProfileSaveInput(
         objNormalizedUiState[objKeys.reD] = objRowState.reD;
         objNormalizedUiState[objKeys.tpD] = objRowState.tpD;
         objNormalizedUiState[objKeys.slD] = objRowState.slD;
+        objNormalizedUiState[objKeys.oppLegPct] = objRowState.oppLegPct;
+        objNormalizedUiState[objKeys.reEntryMethod] = objRowState.reEntryMethod;
         objNormalizedUiState[objKeys.reEnter] = objRowState.reEnter;
     });
     return {
@@ -7378,6 +7433,12 @@ export async function buildOpenPositionsPayload(
         sourceTotals: objEnriched.sourceTotals,
         neutralStatus: buildNeutralStatus(pStrategyCode, objUiState, objEnriched.totals, bAutoTraderActive, objRuntime),
         closedFromDate: String(objUiState.closedFromDate || "").trim(),
+        futQtyRecovery: {
+            multiType: normalizeFuturesQtyMultiTypeValue((objUiState as Record<string, unknown>).calendarSpreadFutQtyMultiType),
+            startQty: String(Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutQty ?? 1) || 1))),
+            loss2Recover: String(Math.max(0, Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? 0) || 0)),
+            nextQty: String(Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? (objUiState as Record<string, unknown>).calendarSpreadFutQty ?? 1) || 1))),
+        },
         recoveryMetrics: {
             totalBrokerageToRecover: bLiveCoveredOptionsRecovery
                 ? vCoveredNetBrokerageBase
@@ -9604,6 +9665,38 @@ async function estimateTrackedPositionCharge(
         vUnderlyingPrice,
         pOrderType
     );
+}
+
+async function applyCalendarFutQtyRecoveryOnClose(pUserId: string, pStrategyCode: RollingFuturesLtStrategyCode, pClosePnl: number | null | undefined): Promise<void> {
+    if (!isCalendarSpreadPremiumTpStrategy(pStrategyCode)) { return; }
+    const objProfile = await readLiveProfile(pUserId, pStrategyCode);
+    const objMerged = getMergedUiState(objProfile);
+    const vStartQty = Math.max(1, Math.floor(Number((objMerged as Record<string, unknown>).calendarSpreadFutQty ?? 1) || 1));
+    const vMulti = normalizeFuturesQtyMultiTypeValue((objMerged as Record<string, unknown>).calendarSpreadFutQtyMultiType);
+    const vLossRaw = Number((objMerged as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? 0);
+    const vLoss = Number.isFinite(vLossRaw) && vLossRaw >= 0 ? Number(vLossRaw.toFixed(4)) : 0;
+    const vNextRaw = Math.floor(Number((objMerged as Record<string, unknown>).calendarSpreadFutNextQty ?? vStartQty) || vStartQty);
+    const vNext = Math.max(1, Number.isFinite(vNextRaw) ? vNextRaw : vStartQty);
+    const vClosePnl = Number(pClosePnl);
+    let vNewLoss = vLoss;
+    let vNewNext = vNext;
+    if (Number.isFinite(vClosePnl) && vClosePnl < 0) {
+        vNewLoss = Number((vLoss + Math.abs(vClosePnl)).toFixed(4));
+        vNewNext = vMulti === "martingale" ? Math.max(1, vNext * 2) : Math.max(1, vNext + vStartQty);
+    } else {
+        vNewLoss = 0;
+        vNewNext = vStartQty;
+    }
+    if (vNewLoss === vLoss && vNewNext === vNext) { return; }
+    await saveRollingFuturesLtProfile(normalizeProfileSaveInput(pUserId, pStrategyCode, {
+        ...objProfile,
+        uiState: {
+            ...(objProfile.uiState && typeof objProfile.uiState === "object" ? objProfile.uiState as Record<string, unknown> : {}),
+            calendarSpreadFutLoss2Recover: String(vNewLoss),
+            calendarSpreadFutNextQty: String(vNewNext)
+        },
+        connectionStatus: objProfile.connectionStatus
+    }));
 }
 
 function estimateTrackedPositionPnl(
@@ -12223,13 +12316,14 @@ async function closeLinkedCalendarSpreadFuturesHedge(
         return pTrackedPositions;
     }
     try {
-        await closeTrackedPositionOnDelta(
+        const objHedgeCloseResult = await closeTrackedPositionOnDelta(
             pUserId,
             pStrategyCode,
             pSelectedApiProfileId,
             vHedgePosition,
             "SL"
         );
+        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(vHedgePosition, Number(vHedgePosition.markPrice || vHedgePosition.entryPrice || 0))).catch(() => undefined);
     } catch (objCloseError) {
         await logFuturesEvent(
             pUserId,
@@ -12542,7 +12636,7 @@ async function applyTriggeredOptionRule(
     if (isCalendarSpreadPremiumTpStrategy(pStrategyCode) && (pReason === "sl" || pReason === "tp")) {
         const objUiState = getMergedUiState(objProfile);
         const vLossRecoveryPct = Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeLossRecoveryPct || 50) || 50));
-        const vReEntryMethod = String((objUiState as Record<string, unknown>).reEntryMethod1 || "newD");
+        const vReEntryMethod = String(getNormalizedOptionRowUiState(objUiState, pStrategyCode, 1).reEntryMethod || "newD");
         const vClosedLegSide = String(inferTrackedOptionLegSide(pPosition.contractName) || "").trim().toLowerCase() as "ce" | "pe";
         const vOppositeLegSide: "ce" | "pe" = vClosedLegSide === "ce" ? "pe" : "ce";
         const vClosedExpiryDate = getTrackedOptionResolvedExpiryDate(pPosition);
@@ -15505,6 +15599,19 @@ export async function syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade(
     return syncRenkoPaperRuntimeAndMaybeAutoTradeInternal(pUserId, "calendar-spread", pSnapshot, pManualSignal);
 }
 
+export async function syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade(
+    pUserId: string,
+    pSnapshot: {
+        spotPrice?: number | null;
+        futuresPrice?: number | null;
+        bestBidPrice?: number | null;
+        bestAskPrice?: number | null;
+    } | null,
+    pManualSignal: OptionsDemoRenkoSignal | "" = ""
+): ReturnType<typeof syncRenkoPaperRuntimeAndMaybeAutoTradeInternal> {
+    return syncRenkoPaperRuntimeAndMaybeAutoTradeInternal(pUserId, "option-hedged-futures", pSnapshot, pManualSignal);
+}
+
 export async function syncCoveredOptionsRenkoRuntimeAndMaybeAutoTrade(
     pUserId: string,
     pSnapshot: {
@@ -16237,8 +16344,8 @@ export async function syncOptionsScalperRsiRuntimeAndMaybeAutoTrade(
     return syncRsiPaperRuntimeAndMaybeAutoTradeInternal(pUserId, "options-scalper", pSnapshot);
 }
 
-// Calendar Spread RSI engine: same logic, isolated "calendar-spread" state and
-// its own strategy-scoped auto-trade lock, so it cannot interfere with
+// Calendar Spread / Option Hedged Futures RSI engines: same logic, isolated strategy
+// state and their own strategy-scoped auto-trade locks, so neither can interfere with
 // Options Demo RSI state or block its in-flight auto trades.
 export async function syncCalendarSpreadRsiRuntimeAndMaybeAutoTrade(
     pUserId: string,
@@ -16250,6 +16357,18 @@ export async function syncCalendarSpreadRsiRuntimeAndMaybeAutoTrade(
     } | null
 ): ReturnType<typeof syncRsiPaperRuntimeAndMaybeAutoTradeInternal> {
     return syncRsiPaperRuntimeAndMaybeAutoTradeInternal(pUserId, "calendar-spread", pSnapshot);
+}
+
+export async function syncOptionHedgedFuturesRsiRuntimeAndMaybeAutoTrade(
+    pUserId: string,
+    pSnapshot: {
+        spotPrice?: number | null;
+        futuresPrice?: number | null;
+        bestBidPrice?: number | null;
+        bestAskPrice?: number | null;
+    } | null
+): ReturnType<typeof syncRsiPaperRuntimeAndMaybeAutoTradeInternal> {
+    return syncRsiPaperRuntimeAndMaybeAutoTradeInternal(pUserId, "option-hedged-futures", pSnapshot);
 }
 
 async function checkConnectionInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode): Promise<void> {
@@ -16973,21 +17092,27 @@ function stopAutoTraderCycle(pUserId: string, pStrategyCode: RollingFuturesLtStr
 // anchor sees fresh price action instead of closing on the same tick.
 const gCalendarSpreadHedgeReanchorCooldownMs = 90_000;
 
-// Calendar Spread hedge engine: entry/exit evaluation for protective futures hedges
-// on open SELL option positions. Runs once per auto-trader cycle, after SL/TP closes
-// so a just-closed leg does not keep a stale hedge link.
+// Calendar Spread / Option Hedged Futures hedge engine: entry/exit evaluation for
+// protective futures hedges on open SELL option positions. Runs once per auto-trader
+// cycle, after SL/TP closes so a just-closed leg does not keep a stale hedge link.
+// State is isolated because every store/log call uses pStrategyCode.
 async function evaluateCalendarSpreadHedges(
     pUserId: string,
     pProfile: RollingFuturesLtProfileRecord,
     pUiState: Record<string, unknown>,
     pTrackedPositions: RollingFuturesLtImportedPositionRecord[],
-    pSelectedApiProfileId: string
+    pSelectedApiProfileId: string,
+    pStrategyCode: RollingFuturesLtStrategyCode
 ): Promise<RollingFuturesLtImportedPositionRecord[]> {
     const objUiState = pUiState;
+    const vHedgeStrategyLabel = getCoveredLikeStrategyLabel(pStrategyCode);
     const hedgeType = String((objUiState as Record<string, unknown>).calendarSpreadHedgeType || "futures").trim().toLowerCase();
     const entryPct = Math.max(1, Math.min(100, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct || 20) || 20)));
     const exitPct = Math.max(1, Math.min(100, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadHedgeExitPct || 15) || 15)));
     const useQtyDelta = normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadHedgeQtyDelta, false);
+    const vFutStartQty = Math.max(1, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutQty ?? 1) || 1));
+    const vFutNextQtyRaw = Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? vFutStartQty) || vFutStartQty);
+    const vFutNextQty = Math.max(1, Number.isFinite(vFutNextQtyRaw) ? vFutNextQtyRaw : vFutStartQty);
 
     const vSymbol = normalizeSymbolValue(objUiState.symbol);
     const vContractName = getContractNameForSymbol(vSymbol);
@@ -17090,20 +17215,21 @@ async function evaluateCalendarSpreadHedges(
                 const vLivePnl = Number(objPosition.pnl || 0);
                 if (Number.isFinite(vLivePnl) && vLivePnl >= vRecoveryTarget) {
                     try {
-                        await closeTrackedPositionOnDelta(
+                        const objHedgeCloseResult = await closeTrackedPositionOnDelta(
                             pUserId,
-                            "calendar-spread",
+                            pStrategyCode,
                             pSelectedApiProfileId,
                             objExistingHedge,
                             "CL"
                         );
+                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0))).catch(() => undefined);
                     } catch (objCloseError) {
                         await logFuturesEvent(
                             pUserId,
-                            "calendar-spread",
+                            pStrategyCode,
                             "manual_action",
                             "warning",
-                            "Calendar Spread Hedge Close Failed",
+                            `${vHedgeStrategyLabel} Hedge Close Failed`,
                             `Failed to close hedge (loss recovery) for ${objPosition.contractName}: ${getErrorMessage(objCloseError, "")}`,
                             { contractName: objPosition.contractName, hedgeContractName: objExistingHedge.contractName, reason: "hedge_close_error" }
                         );
@@ -17126,10 +17252,10 @@ async function evaluateCalendarSpreadHedges(
                     }
                     await logFuturesEvent(
                         pUserId,
-                        "calendar-spread",
+                        pStrategyCode,
                         "option_closed",
                         "info",
-                        "Calendar Spread Hedge Closed - Option SL loss recovered",
+                        `${vHedgeStrategyLabel} Hedge Closed - Option SL loss recovered`,
                         `Why closed: re-entered ${objPosition.side} ${objPosition.contractName} (entry ${Number(objPosition.entryPrice || 0).toFixed(2)}) recovered ${vLivePnl.toFixed(2)} of the previous SL loss ${vLossRefPnl.toFixed(2)}, reaching the recovery target ${vRecoveryTarget.toFixed(2)} (${vLossRecoveryPct}%). Closed linked hedge ${objExistingHedge.contractName} @ ${Number(objExistingHedge.entryPrice || 0).toFixed(2)} (qty ${objExistingHedge.qty}) at option LTP ${vLivePrice.toFixed(2)}.`,
                         { contractName: objPosition.contractName, hedgeContractName: objExistingHedge.contractName, hedgeEntryPrice: Number(objExistingHedge.entryPrice || 0), qty: objExistingHedge.qty, exitPrice: vLivePrice, exitThreshold: vRecoveryTarget, reason: "calendar_hedge_loss_recovery" }
                     );
@@ -17144,20 +17270,21 @@ async function evaluateCalendarSpreadHedges(
             const bExitTriggered = vSide === "SELL" ? vLivePrice <= vExitThreshold : vLivePrice >= vExitThreshold;
             if (bExitTriggered) {
                 try {
-                    await closeTrackedPositionOnDelta(
+                    const objHedgeCloseResult = await closeTrackedPositionOnDelta(
                         pUserId,
-                        "calendar-spread",
+                        pStrategyCode,
                         pSelectedApiProfileId,
                         objExistingHedge,
                         "CL"
                     );
+                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0))).catch(() => undefined);
                 } catch (objCloseError) {
                     await logFuturesEvent(
                         pUserId,
-                        "calendar-spread",
+                        pStrategyCode,
                         "manual_action",
                         "warning",
-                        "Calendar Spread Hedge Close Failed (premium exit trigger)",
+                        `${vHedgeStrategyLabel} Hedge Close Failed (premium exit trigger)`,
                         `Why close was attempted: ${vSide} ${objPosition.contractName} premium reached the exit level (LTP ${vLivePrice.toFixed(2)} vs exit threshold ${vExitThreshold.toFixed(2)} from entry ${Number(objPosition.entryPrice || 0).toFixed(2)}). Failed to close hedge ${objExistingHedge.contractName}: ${getErrorMessage(objCloseError, "")}`,
                         { contractName: objPosition.contractName, hedgeContractName: objExistingHedge.contractName, reason: "hedge_close_error" }
                     );
@@ -17181,10 +17308,10 @@ async function evaluateCalendarSpreadHedges(
                     : `option premium recovered to >= exit ${vExitThreshold.toFixed(2)} (entry ${Number(objPosition.entryPrice || 0).toFixed(2)} - exit % ${exitPct}%)`;
                 await logFuturesEvent(
                     pUserId,
-                    "calendar-spread",
+                    pStrategyCode,
                     "option_closed",
                     "info",
-                    "Calendar Spread Hedge Closed - Option premium reversed to exit level",
+                    `${vHedgeStrategyLabel} Hedge Closed - Option premium reversed to exit level`,
                     `Why closed: ${objPosition.side} ${objPosition.contractName} ${vExitDirectionText} at LTP ${vLivePrice.toFixed(2)}. Closed linked hedge ${objExistingHedge.contractName} ${String(objExistingHedge.side || "").trim().toUpperCase()} @ ${Number(objExistingHedge.entryPrice || 0).toFixed(2)} (qty ${objExistingHedge.qty}).`,
                     { contractName: objPosition.contractName, hedgeContractName: objExistingHedge.contractName, hedgeEntryPrice: Number(objExistingHedge.entryPrice || 0), qty: objExistingHedge.qty, exitPrice: vLivePrice, exitThreshold: vExitThreshold, reason: "calendar_hedge_exit" }
                 );
@@ -17209,9 +17336,13 @@ async function evaluateCalendarSpreadHedges(
         const vOppositeHedgeAction: "BUY" | "SELL" = vSide === "BUY" ? "SELL" : "BUY"; // opposite of option side
         const bUseOppositeHedge = vIsCe === (vHedgeSide === "same");
         const vHedgeAction: "BUY" | "SELL" = bUseOppositeHedge ? vOppositeHedgeAction : vBaseHedgeAction;
+        // Futures qty recovery: server places Next Qty (persisted Loss 2 Recover /
+        // Next Qty state, so it works even when the browser is closed). When the
+        // legacy delta checkbox is ON the old qty x delta sizing is kept; otherwise
+        // Next Qty wins.
         const vHedgeQty = useQtyDelta
             ? Math.max(1, Math.round(vPositionQty * Math.abs(vTickerDelta)))
-            : vPositionQty;
+            : vFutNextQty;
 
         // Skip opening a new futures hedge if a futures position on the same
         // side is already open in Futures Open Positions. This prevents stacking
@@ -17229,10 +17360,10 @@ async function evaluateCalendarSpreadHedges(
             }
             await logFuturesEvent(
                 pUserId,
-                "calendar-spread",
+                pStrategyCode,
                 "manual_action",
                 "info",
-                "Calendar Spread Hedge Entry Skipped",
+                `${vHedgeStrategyLabel} Hedge Entry Skipped`,
                 `Skipped opening ${vHedgeAction} hedge for ${objPosition.contractName}: a ${vHedgeAction} futures position is already open in Futures Open Positions.`,
                 {
                     contractName: objPosition.contractName,
@@ -17256,7 +17387,7 @@ async function evaluateCalendarSpreadHedges(
 
         try {
             const vHedgeActionLower: "buy" | "sell" = vHedgeAction === "BUY" ? "buy" : "sell";
-            const objPaperHedge = await buildOptionsScalperPaperFutureOpen(pUserId, "calendar-spread", {
+            const objPaperHedge = await buildOptionsScalperPaperFutureOpen(pUserId, pStrategyCode, {
                 action: vHedgeActionLower,
                 symbol: vSymbol,
                 qty: vHedgeQty,
@@ -17292,27 +17423,27 @@ async function evaluateCalendarSpreadHedges(
 
             await logFuturesEvent(
                 pUserId,
-                "calendar-spread",
+                pStrategyCode,
                 "option_opened",
                 "success",
-                "Calendar Spread Hedge Opened",
+                `${vHedgeStrategyLabel} Hedge Opened`,
                 `Opened ${vHedgeAction} ${vHedgeQty} lot(s) ${objHedgePosition.contractName} @ ${Number(objHedgePosition.entryPrice || 0).toFixed(2)} hedge for ${objPosition.contractName} at LTP ${vLivePrice.toFixed(2)} (entry threshold ${vEntryThreshold.toFixed(2)}).`,
                 { contractName: objPosition.contractName, hedgeContractName: objHedgePosition.contractName, hedgeEntryPrice: Number(objHedgePosition.entryPrice || 0), qty: vHedgeQty, action: vHedgeAction, entryPrice: vLivePrice, entryThreshold: vEntryThreshold, reason: "calendar_hedge_entry" }
             );
         } catch (objOrderError) {
             await logFuturesEvent(
                 pUserId,
-                "calendar-spread",
+                pStrategyCode,
                 "manual_action",
                 "warning",
-                "Calendar Spread Hedge Entry Failed",
+                `${vHedgeStrategyLabel} Hedge Entry Failed`,
                 `Failed to open hedge for ${objPosition.contractName}: ${getErrorMessage(objOrderError, "")}`,
                 { contractName: objPosition.contractName, hedgeAction: vHedgeAction, qty: vHedgeQty, reason: "calendar_hedge_entry_error" }
             );
         }
     }
     if (bChanged) {
-        arrNext = await replaceRollingFuturesLtImportedPositions(pUserId, "calendar-spread", arrNext);
+        arrNext = await replaceRollingFuturesLtImportedPositions(pUserId, pStrategyCode, arrNext);
     }
 
     return arrNext;
@@ -17425,6 +17556,9 @@ async function runAutoTraderCycle(
             else if (pStrategyCode === "calendar-spread") {
                 await syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade(pUserId, objRenkoSnapshot);
             }
+            else if (pStrategyCode === "option-hedged-futures") {
+                await syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade(pUserId, objRenkoSnapshot);
+            }
             else {
                 await syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade(pUserId, objRenkoSnapshot);
             }
@@ -17435,28 +17569,31 @@ async function runAutoTraderCycle(
                 pUserId,
                 pStrategyCode
             );
-            // Calendar Spread rolls DAILY T+2 buy positions one hour before the
-            // 5:30 PM IST settlement, and cuts/re-enters any position whose live
-            // loss crosses the configured limit. Both reopen from Manual Trader
-            // settings.
+            // Calendar Spread / Option Hedged Futures roll DAILY T+2 buy positions one hour
+            // before the 5:30 PM IST settlement, and cut/re-enter any position whose live
+            // loss crosses the configured limit. Both reopen from Manual Trader settings.
+            // Data stays isolated because every helper below is called with pStrategyCode.
             let arrCalendarSpreadPositions = arrRefreshedPaperPositions;
-            if (pStrategyCode === "calendar-spread") {
+            if (isCalendarSpreadPremiumTpStrategy(pStrategyCode)) {
                 arrCalendarSpreadPositions = await processCalendarSpreadT2BuyRollover(
                     pUserId,
                     objProfile,
-                    arrCalendarSpreadPositions
+                    arrCalendarSpreadPositions,
+                    pStrategyCode
                 );
                 arrCalendarSpreadPositions = await processCalendarSpreadLossReenter(
                     pUserId,
                     objProfile,
-                    arrCalendarSpreadPositions
+                    arrCalendarSpreadPositions,
+                    pStrategyCode
                 );
                 // Recover any re-entry that previously failed, e.g. while the
                 // Delta API was returning Bad Gateway / Service Unavailable.
                 arrCalendarSpreadPositions = await retryCalendarSpreadPendingReentries(
                     pUserId,
                     objProfile,
-                    arrCalendarSpreadPositions
+                    arrCalendarSpreadPositions,
+                    pStrategyCode
                 );
             }
             arrSavedPositions = await replaceRollingFuturesLtImportedPositions(
@@ -17718,16 +17855,18 @@ async function runAutoTraderCycle(
             }
         }
 
-        // Calendar Spread hedge engine: evaluates entry/exit of protective futures
-        // hedges for open SELL option positions. Runs after SL/TP so a just-closed
-        // leg does not keep a stale hedge link.
-        if (pStrategyCode === "calendar-spread") {
+        // Calendar Spread / Option Hedged Futures hedge engine: evaluates entry/exit of
+        // protective futures hedges for open SELL option positions. Runs after SL/TP so a
+        // just-closed leg does not keep a stale hedge link. State is isolated because the
+        // engine is called with pStrategyCode.
+        if (isCalendarSpreadPremiumTpStrategy(pStrategyCode)) {
             arrSavedPositions = await evaluateCalendarSpreadHedges(
                 pUserId,
                 objProfile,
                 objUiState,
                 arrSavedPositions,
-                vSelectedApiProfileId
+                vSelectedApiProfileId,
+                pStrategyCode
             );
         }
 
@@ -19734,6 +19873,9 @@ async function closeImportedOpenPositionInternal(req: Request, res: Response, pS
                 Number(objLivePosition.markPrice || objLivePosition.entryPrice || 0)
             ));
         await incrementBrokerageRecoveryTotal(vUserId, pStrategyCode, vCloseCharge, arrRemainingSaved.length);
+        if (isFutureContractSymbol(String(objLivePosition.contractName || vContractName).trim())) {
+            await applyCalendarFutQtyRecoveryOnClose(vUserId, pStrategyCode, vClosePnl).catch(() => undefined);
+        }
         await incrementRecoveredTotalPnl(vUserId, pStrategyCode, vClosePnl, arrRemainingSaved.length);
         await syncDualStrategySurvivalState(
             vUserId,
@@ -25251,7 +25393,7 @@ export async function recalculateOptionsScalperRecoveryTotalPnl(req: Request, re
 }
 
 // ---------------------------------------------------------------------------
-// Calendar Spread (paper) strategy exports ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â fully independent of Options Demo.
+// Calendar Spread (paper) strategy exports - fully independent of Options Demo.
 //
 // Every function below is bound to the "calendar-spread" strategy code. Because
 // profiles, runtime, tracked positions, closed positions and events are all
@@ -25263,29 +25405,56 @@ export async function recalculateOptionsScalperRecoveryTotalPnl(req: Request, re
 export async function getCalendarSpreadProfile(req: Request, res: Response): Promise<void> {
     await getProfileInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesProfile(req: Request, res: Response): Promise<void> {
+    await getProfileInternal(req, res, "option-hedged-futures");
+}
 export async function saveCalendarSpreadProfile(req: Request, res: Response): Promise<void> {
     await saveProfileInternal(req, res, "calendar-spread");
+}
+export async function saveOptionHedgedFuturesProfile(req: Request, res: Response): Promise<void> {
+    await saveProfileInternal(req, res, "option-hedged-futures");
 }
 export async function getCalendarSpreadConnectionStatus(req: Request, res: Response): Promise<void> {
     await getConnectionStatusInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesConnectionStatus(req: Request, res: Response): Promise<void> {
+    await getConnectionStatusInternal(req, res, "option-hedged-futures");
+}
 export async function getCalendarSpreadRuntimeStatus(req: Request, res: Response): Promise<void> {
     await getRuntimeStatusInternal(req, res, "calendar-spread");
+}
+export async function getOptionHedgedFuturesRuntimeStatus(req: Request, res: Response): Promise<void> {
+    await getRuntimeStatusInternal(req, res, "option-hedged-futures");
 }
 export async function checkCalendarSpreadConnection(req: Request, res: Response): Promise<void> {
     await checkConnectionInternal(req, res, "calendar-spread");
 }
+export async function checkOptionHedgedFuturesConnection(req: Request, res: Response): Promise<void> {
+    await checkConnectionInternal(req, res, "option-hedged-futures");
+}
 export async function enableCalendarSpreadAutoTrader(req: Request, res: Response): Promise<void> {
     await enableAutoTraderInternal(req, res, "calendar-spread");
+}
+export async function enableOptionHedgedFuturesAutoTrader(req: Request, res: Response): Promise<void> {
+    await enableAutoTraderInternal(req, res, "option-hedged-futures");
 }
 export async function disableCalendarSpreadAutoTrader(req: Request, res: Response): Promise<void> {
     await disableAutoTraderInternal(req, res, "calendar-spread");
 }
+export async function disableOptionHedgedFuturesAutoTrader(req: Request, res: Response): Promise<void> {
+    await disableAutoTraderInternal(req, res, "option-hedged-futures");
+}
 export async function getCalendarSpreadAccountSummary(req: Request, res: Response): Promise<void> {
     await getAccountSummaryInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesAccountSummary(req: Request, res: Response): Promise<void> {
+    await getAccountSummaryInternal(req, res, "option-hedged-futures");
+}
 export async function calculateCalendarSpreadRecommendedStartQty(req: Request, res: Response): Promise<void> {
     await calculateRecommendedStartQtyInternal(req, res, "calendar-spread");
+}
+export async function calculateOptionHedgedFuturesRecommendedStartQty(req: Request, res: Response): Promise<void> {
+    await calculateRecommendedStartQtyInternal(req, res, "option-hedged-futures");
 }
 export async function getCalendarSpreadIndicator(req: Request, res: Response): Promise<void> {
     try {
@@ -25303,6 +25472,25 @@ export async function getCalendarSpreadIndicator(req: Request, res: Response): P
         res.status(500).json({
             status: "danger",
             message: getErrorMessage(objError, "Unable to fetch calendar spread indicator.")
+        });
+    }
+}
+export async function getOptionHedgedFuturesIndicator(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const objProfile = await readLiveProfile(vUserId, "option-hedged-futures");
+        const objUiState = getMergedUiState(objProfile);
+        const vSelectedSymbol = normalizeSymbolValue(req.query?.symbol || req.body?.symbol || objUiState.symbol);
+        const objIndicator = await getOptionsDemoOiIndicatorSummary(vSelectedSymbol);
+        res.json({
+            status: "success",
+            data: objIndicator
+        });
+    }
+    catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to fetch option hedged futures indicator.")
         });
     }
 }
@@ -25345,6 +25533,45 @@ export async function getCalendarSpreadRsiStatus(req: Request, res: Response): P
         });
     }
 }
+export async function getOptionHedgedFuturesRsiStatus(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const objProfile = await readLiveProfile(vUserId, "option-hedged-futures");
+        const objUiState = getMergedUiState(objProfile);
+        const vSelectedSymbol = normalizeSymbolValue(req.query?.symbol || req.body?.symbol || objUiState.symbol);
+        const objSnapshot = await getLiveMarketSnapshot(buildLiveMarketSnapshotConfig(vSelectedSymbol));
+        const objSync = await syncOptionHedgedFuturesRsiRuntimeAndMaybeAutoTrade(vUserId, objSnapshot);
+        const objRsiHistoryBySymbol = normalizeRsiHistoryValues(objSync.profile.uiState?.rsiHistoryBySymbol || {});
+        const vSymbolHistory = Array.isArray(objRsiHistoryBySymbol[vSelectedSymbol]) ? objRsiHistoryBySymbol[vSelectedSymbol] : [];
+        const objCurrentUiState = getMergedUiState(objSync.profile);
+        res.json({
+            status: "success",
+            data: {
+                symbol: vSelectedSymbol,
+                rsi: objSync.rsi,
+                sourcePrice: objSync.sourcePrice,
+                timeframe: String(objCurrentUiState.rsiTimeframe || "5m"),
+                length: String(objCurrentUiState.rsiLength || "14"),
+                upperBand: String(objCurrentUiState.rsiUpperBand || "70"),
+                upperCrossMode: String(objCurrentUiState.rsiUpperCrossMode || "cross_above"),
+                upperLegSide: String(objCurrentUiState.rsiUpperLegSide || "ce"),
+                lowerBand: String(objCurrentUiState.rsiLowerBand || "30"),
+                lowerCrossMode: String(objCurrentUiState.rsiLowerCrossMode || "cross_below"),
+                lowerLegSide: String(objCurrentUiState.rsiLowerLegSide || "pe"),
+                enabled: Boolean(objCurrentUiState.rsiEnabled),
+                historyBySymbol: objRsiHistoryBySymbol,
+                history: vSymbolHistory,
+                autoTrade: objSync.autoTrade || null
+            }
+        });
+    }
+    catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to fetch option hedged futures RSI.")
+        });
+    }
+}
 export async function getCalendarSpreadTermStructure(req: Request, res: Response): Promise<void> {
     try {
         const vUserId = getAccountId(req);
@@ -25382,9 +25609,68 @@ export async function getCalendarSpreadTermStructure(req: Request, res: Response
         });
     }
 }
+export async function getOptionHedgedFuturesTermStructure(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const objProfile = await readLiveProfile(vUserId, "option-hedged-futures");
+        const objUiState = getMergedUiState(objProfile);
+        const vSelectedSymbol = normalizeSymbolValue(
+            req.query?.symbol || req.body?.symbol || objUiState.symbol
+        );
+        const objSnapshot = await fetchTermStructureSnapshot(vSelectedSymbol);
+        const objState = evaluateTermStructureState(vUserId, vSelectedSymbol, objSnapshot);
+        res.json({
+            status: "success",
+            data: {
+                symbol: objState.symbol,
+                spot: objSnapshot.spot,
+                weeklyIv: objState.weeklyIv,
+                monthlyIv: objState.monthlyIv,
+                peakWeeklyIv: objState.peakWeeklyIv,
+                spread: objState.spread,
+                coolingPoints: objState.coolingPoints,
+                condition1: objState.condition1,
+                condition2: objState.condition2,
+                condition3: objState.condition3,
+                tradeTriggered: objState.tradeTriggered,
+                state: objState.state,
+                weekly: objSnapshot.weekly,
+                monthly: objSnapshot.monthly,
+                updatedAt: objState.updatedAt
+            }
+        });
+    } catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to fetch option hedged futures term structure.")
+        });
+    }
+}
 
 
 export async function getCalendarSpreadAtmOption(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const vSymbol = normalizeSymbolValue(req.query?.symbol || req.body?.symbol || "BTCUSD");
+        let vExpiry = String(req.query?.expiry || req.body?.expiry || "").trim();
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(vExpiry);
+        if (m) {
+            vExpiry = `${m[3]}-${m[2]}-${m[1]}`;
+        }
+        const vSideRaw = String(req.query?.side || req.body?.side || "call").trim().toLowerCase();
+        const vSide: "call" | "put" = (vSideRaw === "put" || vSideRaw === "p" || vSideRaw === "pe") ? "put" : "call";
+
+        const objResult = await fetchAtmOptionForExpiry(vSymbol, vExpiry, vSide);
+        res.json({ status: "success", data: objResult });
+    } catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to fetch ATM option.")
+        });
+    }
+}
+
+export async function getOptionHedgedFuturesAtmOption(req: Request, res: Response): Promise<void> {
     try {
         const vUserId = getAccountId(req);
         const vSymbol = normalizeSymbolValue(req.query?.symbol || req.body?.symbol || "BTCUSD");
@@ -25428,6 +25714,46 @@ export async function executeCalendarSpreadTermStructureStrangle(req: Request, r
         if (objResult.ok) {
             await logFuturesEvent(
                 vUserId, "calendar-spread", "strategy_executed", "success",
+                "Term Structure Strangle Executed",
+                `Executed 0.15-delta short strangle on ${vSelectedSymbol}.`,
+                { symbol: vSelectedSymbol, targets: objResult.targets, orders: objResult.orders }
+            );
+        }
+        res.status(objResult.ok ? 200 : 400).json({
+            status: objResult.ok ? "success" : "warning",
+            message: objResult.message,
+            data: { symbol: vSelectedSymbol, targets: objResult.targets, orders: objResult.orders }
+        });
+    } catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to execute the term structure short strangle.")
+        });
+    }
+}
+
+export async function executeOptionHedgedFuturesTermStructureStrangle(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const objProfile = await readLiveProfile(vUserId, "option-hedged-futures");
+        const objUiState = getMergedUiState(objProfile);
+        const vSelectedSymbol = normalizeSymbolValue(
+            req.body?.symbol || objUiState.symbol
+        );
+        const vSelectedApiProfileId = String(
+            req.body?.selectedApiProfileId || objProfile.selectedApiProfileId || ""
+        ).trim();
+        if (!vSelectedApiProfileId) {
+            res.status(400).json({
+                status: "warning",
+                message: "Select a connected Delta API profile before executing the short strangle."
+            });
+            return;
+        }
+        const objResult = await executeTermStructureStrangle(vUserId, vSelectedSymbol, vSelectedApiProfileId);
+        if (objResult.ok) {
+            await logFuturesEvent(
+                vUserId, "option-hedged-futures", "strategy_executed", "success",
                 "Term Structure Strangle Executed",
                 `Executed 0.15-delta short strangle on ${vSelectedSymbol}.`,
                 { symbol: vSelectedSymbol, targets: objResult.targets, orders: objResult.orders }
@@ -25505,6 +25831,65 @@ export async function setCalendarSpreadRenkoManualSignal(req: Request, res: Resp
     }
 }
 
+export async function setOptionHedgedFuturesRenkoManualSignal(req: Request, res: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(req);
+        const objProfile = await readLiveProfile(vUserId, "option-hedged-futures");
+        const objRuntime = await loadRollingFuturesLtRuntime(vUserId, "option-hedged-futures");
+        const objUiState = getMergedUiState(objProfile);
+        const vSelectedSymbol = normalizeSymbolValue(objUiState.symbol);
+        const vSignal = String(req.body?.signal || req.body?.color || "").trim().toUpperCase() === "G" ? "G"
+            : (String(req.body?.signal || req.body?.color || "").trim().toUpperCase() === "R" ? "R" : "");
+        if (!vSignal) {
+            res.status(400).json({
+                status: "warning",
+                message: "Select R or G for the manual Renko signal."
+            });
+            return;
+        }
+        const objSnapshot = await getLiveMarketSnapshot({
+            symbol: vSelectedSymbol,
+            contractName: getContractNameForSymbol(vSelectedSymbol),
+            lotSize: getLotSizeForSymbol(vSelectedSymbol),
+            futureQty: 1,
+            futureOrderType: "market_order",
+            action: "buy",
+            legSide: "ce",
+            expiryMode: "1",
+            expiryDate: "",
+            optionQty: 1,
+            redOptionQtyPct: 100,
+            greenOptionQtyPct: 100,
+            newDelta: 0.53,
+            reDelta: 0.53,
+            deltaTakeProfit: 0.15,
+            deltaStopLoss: 0.85,
+            reEnter: false,
+            addOneLotFuture: false,
+            renkoEnabled: Boolean(objUiState.renkoFeedEnabled ?? objUiState.renkoEnabled),
+            renkoStepPoints: Math.max(1, Math.floor(Number(objUiState.renkoFeedPts || objUiState.renkoStepPoints || 10) || 10)),
+            renkoPriceSource: normalizeRenkoFeedPriceSourceValue(objUiState.renkoFeedPriceSrc || "spot_price"),
+            loopSeconds: 8
+        });
+        const objSync = await syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade(vUserId, objSnapshot, vSignal);
+        res.json({
+            status: "success",
+            message: `Manual Renko signal set to ${vSignal}.`,
+            data: {
+                renko: objSync.renko,
+                renkoHistoryBySymbol: getMergedUiState(objSync.profile).renkoHistoryBySymbol,
+                autoTrade: objSync.autoTrade || null
+            }
+        });
+    }
+    catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to set the manual Renko signal.")
+        });
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Calendar Spread: remaining execution, position, closed-position and event
 // exports. All bound to the isolated "calendar-spread" strategy code.
@@ -25512,17 +25897,33 @@ export async function setCalendarSpreadRenkoManualSignal(req: Request, res: Resp
 export async function executeCalendarSpreadManualFuture(req: Request, res: Response): Promise<void> {
     await executeOptionsScalperPaperManualFutureInternal(req, res, "calendar-spread");
 }
+export async function executeOptionHedgedFuturesManualFuture(req: Request, res: Response): Promise<void> {
+    await executeOptionsScalperPaperManualFutureInternal(req, res, "option-hedged-futures");
+}
 export async function executeCalendarSpreadManualOption(req: Request, res: Response): Promise<void> {
     await executeManualOptionInternal(req, res, "calendar-spread");
 }
+export async function executeOptionHedgedFuturesManualOption(req: Request, res: Response): Promise<void> {
+    await executeManualOptionInternal(req, res, "option-hedged-futures");
+}
 export async function executeCalendarSpreadStrategy(req: Request, res: Response): Promise<void> {
     await executeStrategyInternal(req, res, "calendar-spread");
+}
+export async function executeOptionHedgedFuturesStrategy(req: Request, res: Response): Promise<void> {
+    await executeStrategyInternal(req, res, "option-hedged-futures");
 }
 
 // Updates the qty of a single tracked open position. Used by the Open
 // Positions edit action. Charges and PnL are recalculated from the new qty so
 // the stored figures stay consistent with the edited size.
+// Strategy-scoped via pStrategyCode so each page edits only its own partition.
 export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Response): Promise<void> {
+    await updateCalendarSpreadOpenPositionQtyInternal(req, res, "calendar-spread");
+}
+export async function updateOptionHedgedFuturesOpenPositionQty(req: Request, res: Response): Promise<void> {
+    await updateCalendarSpreadOpenPositionQtyInternal(req, res, "option-hedged-futures");
+}
+async function updateCalendarSpreadOpenPositionQtyInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode): Promise<void> {
     const vUserId = getAccountId(req);
     const vImportId = String(req.body?.importId || "").trim();
     if (!vImportId) {
@@ -25557,14 +25958,14 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
         return;
     }
 
-    const vLockKey = `${getManualFutureOrderLockKey(vUserId, "calendar-spread")}::open-qty-update`;
+    const vLockKey = `${getManualFutureOrderLockKey(vUserId, pStrategyCode)}::open-qty-update`;
     if (gAutoTraderCycleLocks.has(vLockKey)) {
         res.status(409).json({ status: "warning", message: "Another position change is in progress. Please wait for it to finish." });
         return;
     }
     gAutoTraderCycleLocks.add(vLockKey);
     try {
-        const arrPositions = await listRollingFuturesLtImportedPositions(vUserId, "calendar-spread");
+        const arrPositions = await listRollingFuturesLtImportedPositions(vUserId, pStrategyCode);
         const objPosition = arrPositions.find((objRow) => String(objRow.importId || "").trim() === vImportId);
         if (!objPosition) {
             res.status(404).json({ status: "warning", message: "That open position is no longer available." });
@@ -25586,7 +25987,7 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
             res.json({
                 status: "success",
                 message: "No changes to apply.",
-                data: { trackedOpenPositions: await buildOpenPositionsPayload(vUserId, "calendar-spread", arrPositions) }
+                data: { trackedOpenPositions: await buildOpenPositionsPayload(vUserId, pStrategyCode, arrPositions) }
             });
             return;
         }
@@ -25624,9 +26025,9 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
         const arrNext = arrPositions.map((objRow) => (
             String(objRow.importId || "").trim() === vImportId ? objUpdated : objRow
         ));
-        const arrSaved = await replaceRollingFuturesLtImportedPositions(vUserId, "calendar-spread", arrNext);
+        const arrSaved = await replaceRollingFuturesLtImportedPositions(vUserId, pStrategyCode, arrNext);
 
-        const objProfile = await readLiveProfile(vUserId, "calendar-spread");
+        const objProfile = await readLiveProfile(vUserId, pStrategyCode);
         const arrBits: string[] = [`qty ${vPreviousQty} to ${vQty}`];
         if (vHasEntryPrice && vNextEntry !== vPreviousEntry) {
             arrBits.push(`entry ${vPreviousEntry} to ${vNextEntry}`);
@@ -25638,7 +26039,7 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
             arrBits.push(`SL ${vSlPct}%`);
         }
         await logFuturesEvent(
-            vUserId, "calendar-spread", "manual_action", "info", "Open Position Updated",
+            vUserId, pStrategyCode, "manual_action", "info", "Open Position Updated",
             `Updated ${objPosition.contractName}: ${arrBits.join(", ")}.`,
             {
                 symbol: normalizeSymbolValue(getMergedUiState(objProfile).symbol),
@@ -25660,7 +26061,7 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
                 importId: vImportId,
                 previousQty: vPreviousQty,
                 qty: vQty,
-                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, "calendar-spread", arrSaved)
+                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, pStrategyCode, arrSaved)
             }
         });
     }
@@ -25677,10 +26078,16 @@ export async function updateCalendarSpreadOpenPositionQty(req: Request, res: Res
 
 // Manual per-position close and re-enter. Closes one open position and
 // immediately opens a replacement using the Manual Trader settings of the Row
-// that opened it. Calendar Spread only. The close is persisted before the
-// reopen so the duplicate-contract guard cannot reject the replacement as
+// that opened it. Strategy-scoped via pStrategyCode. The close is persisted before
+// the reopen so the duplicate-contract guard cannot reject the replacement as
 // "already active in Open Positions".
 export async function reenterCalendarSpreadOpenPosition(req: Request, res: Response): Promise<void> {
+    await reenterCalendarSpreadOpenPositionInternal(req, res, "calendar-spread");
+}
+export async function reenterOptionHedgedFuturesOpenPosition(req: Request, res: Response): Promise<void> {
+    await reenterCalendarSpreadOpenPositionInternal(req, res, "option-hedged-futures");
+}
+async function reenterCalendarSpreadOpenPositionInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode): Promise<void> {
     const vUserId = getAccountId(req);
     const vImportId = String(req.body?.importId || "").trim();
     if (!vImportId) {
@@ -25688,15 +26095,15 @@ export async function reenterCalendarSpreadOpenPosition(req: Request, res: Respo
         return;
     }
 
-    const vLockKey = `${getManualFutureOrderLockKey(vUserId, "calendar-spread")}::manual-reenter`;
+    const vLockKey = `${getManualFutureOrderLockKey(vUserId, pStrategyCode)}::manual-reenter`;
     if (gAutoTraderCycleLocks.has(vLockKey)) {
         res.status(409).json({ status: "warning", message: "A re-enter is already being processed. Please wait for it to finish." });
         return;
     }
     gAutoTraderCycleLocks.add(vLockKey);
     try {
-        const objProfile = await readLiveProfile(vUserId, "calendar-spread");
-        const arrPositions = await listRollingFuturesLtImportedPositions(vUserId, "calendar-spread");
+        const objProfile = await readLiveProfile(vUserId, pStrategyCode);
+        const arrPositions = await listRollingFuturesLtImportedPositions(vUserId, pStrategyCode);
         const objPosition = arrPositions.find((objRow) => String(objRow.importId || "").trim() === vImportId);
         if (!objPosition) {
             res.status(404).json({ status: "warning", message: "That open position is no longer available." });
@@ -25709,13 +26116,13 @@ export async function reenterCalendarSpreadOpenPosition(req: Request, res: Respo
 
         const objUiState = getMergedUiState(objProfile);
         const vSymbol = normalizeSymbolValue(objUiState.symbol);
-        const objRowInput = buildCalendarSpreadRowOpenInput(objProfile, objPosition, arrPositions);
+        const objRowInput = buildCalendarSpreadRowOpenInput(objProfile, objPosition, arrPositions, pStrategyCode);
 
-        const objClosed = await closeOptionsScalperPaperPosition(vUserId, "calendar-spread", objPosition);
-        await appendOptionsScalperPaperClosedPositions(vUserId, "calendar-spread", [objClosed]);
+        const objClosed = await closeOptionsScalperPaperPosition(vUserId, pStrategyCode, objPosition);
+        await appendOptionsScalperPaperClosedPositions(vUserId, pStrategyCode, [objClosed]);
         const arrAfterClose = arrPositions.filter((objRow) => String(objRow.importId || "").trim() !== vImportId);
         // Persist the close first so the reopen is not blocked by the guard.
-        await replaceRollingFuturesLtImportedPositions(vUserId, "calendar-spread", arrAfterClose);
+        await replaceRollingFuturesLtImportedPositions(vUserId, pStrategyCode, arrAfterClose);
 
         if (objRowInput.action === "none") {
             return;
@@ -25723,7 +26130,7 @@ export async function reenterCalendarSpreadOpenPosition(req: Request, res: Respo
 
         const objPaperOpen = await buildOptionsScalperPaperOptionOpen(
             vUserId,
-            "calendar-spread",
+            pStrategyCode,
             objProfile,
             {
                 action: objRowInput.action,
@@ -25742,17 +26149,17 @@ export async function reenterCalendarSpreadOpenPosition(req: Request, res: Respo
         );
         const arrSaved = await replaceRollingFuturesLtImportedPositions(
             vUserId,
-            "calendar-spread",
+            pStrategyCode,
             [...arrAfterClose, objPaperOpen.position]
         );
 
         await logFuturesEvent(
-            vUserId, "calendar-spread", "option_closed", "warning", "Manual Re-enter Closed",
+            vUserId, pStrategyCode, "option_closed", "warning", "Manual Re-enter Closed",
             `Closed ${objPosition.contractName} on request.`,
             { symbol: vSymbol, contractName: objPosition.contractName, reason: "manual_reenter_close" }
         );
         await logFuturesEvent(
-            vUserId, "calendar-spread", "option_opened", "success", "Manual Re-enter Opened",
+            vUserId, pStrategyCode, "option_opened", "success", "Manual Re-enter Opened",
             `Reopened ${objRowInput.action.toUpperCase()} ${objRowInput.legSide.toUpperCase()} from Row ${objRowInput.rowIndex} settings.`,
             { symbol: vSymbol, contractName: objPaperOpen.position.contractName, rowIndex: objRowInput.rowIndex, reason: "manual_reenter_open" }
         );
@@ -25765,7 +26172,7 @@ export async function reenterCalendarSpreadOpenPosition(req: Request, res: Respo
                 closedContractName: objPosition.contractName,
                 openedContractName: objPaperOpen.position.contractName,
                 rowIndex: objRowInput.rowIndex,
-                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, "calendar-spread", arrSaved)
+                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, pStrategyCode, arrSaved)
             }
         });
     }
@@ -25785,19 +26192,44 @@ export async function confirmCalendarSpreadLiveAction(req: Request, res: Respons
         message: "Paper actions do not need confirmation on Calendar Spread."
     });
 }
+export async function confirmOptionHedgedFuturesLiveAction(req: Request, res: Response): Promise<void> {
+    res.status(400).json({
+        status: "warning",
+        message: "Paper actions do not need confirmation on Option Hedged Futures."
+    });
+}
 export async function rejectCalendarSpreadLiveAction(req: Request, res: Response): Promise<void> {
     res.status(400).json({
         status: "warning",
         message: "Paper actions do not need confirmation on Calendar Spread."
     });
 }
+export async function rejectOptionHedgedFuturesLiveAction(req: Request, res: Response): Promise<void> {
+    res.status(400).json({
+        status: "warning",
+        message: "Paper actions do not need confirmation on Option Hedged Futures."
+    });
+}
 export async function getCalendarSpreadImportableOpenPositions(req: Request, res: Response): Promise<void> {
     await getImportableOpenPositionsInternal(req, res, "calendar-spread");
+}
+export async function getOptionHedgedFuturesImportableOpenPositions(req: Request, res: Response): Promise<void> {
+    await getImportableOpenPositionsInternal(req, res, "option-hedged-futures");
 }
 export async function getCalendarSpreadOpenPositions(req: Request, res: Response): Promise<void> {
     await getOpenPositionsInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesOpenPositions(req: Request, res: Response): Promise<void> {
+    await getOpenPositionsInternal(req, res, "option-hedged-futures");
+}
 export async function getCalendarSpreadMarketDataStatus(req: Request, res: Response): Promise<void> {
+    const objStatus = getDeltaMarketDataRateLimitStatus();
+    res.json({
+        status: "success",
+        data: objStatus
+    });
+}
+export async function getOptionHedgedFuturesMarketDataStatus(req: Request, res: Response): Promise<void> {
     const objStatus = getDeltaMarketDataRateLimitStatus();
     res.json({
         status: "success",
@@ -25807,44 +26239,86 @@ export async function getCalendarSpreadMarketDataStatus(req: Request, res: Respo
 export async function saveCalendarSpreadOpenPositions(req: Request, res: Response): Promise<void> {
     await saveOpenPositionsInternal(req, res, "calendar-spread");
 }
+export async function saveOptionHedgedFuturesOpenPositions(req: Request, res: Response): Promise<void> {
+    await saveOpenPositionsInternal(req, res, "option-hedged-futures");
+}
 export async function deleteCalendarSpreadOpenPosition(req: Request, res: Response): Promise<void> {
     await deleteOpenPositionInternal(req, res, "calendar-spread");
+}
+export async function deleteOptionHedgedFuturesOpenPosition(req: Request, res: Response): Promise<void> {
+    await deleteOpenPositionInternal(req, res, "option-hedged-futures");
 }
 export async function clearCalendarSpreadOpenPositions(req: Request, res: Response): Promise<void> {
     await clearOpenPositionsInternal(req, res, "calendar-spread");
 }
+export async function clearOptionHedgedFuturesOpenPositions(req: Request, res: Response): Promise<void> {
+    await clearOpenPositionsInternal(req, res, "option-hedged-futures");
+}
 export async function reconcileCalendarSpreadOpenPositions(req: Request, res: Response): Promise<void> {
     await reconcileOpenPositionsInternal(req, res, "calendar-spread");
+}
+export async function reconcileOptionHedgedFuturesOpenPositions(req: Request, res: Response): Promise<void> {
+    await reconcileOpenPositionsInternal(req, res, "option-hedged-futures");
 }
 export async function closeCalendarSpreadImportedOpenPosition(req: Request, res: Response): Promise<void> {
     await closeImportedOpenPositionInternal(req, res, "calendar-spread");
 }
+export async function closeOptionHedgedFuturesImportedOpenPosition(req: Request, res: Response): Promise<void> {
+    await closeImportedOpenPositionInternal(req, res, "option-hedged-futures");
+}
 export async function getCalendarSpreadClosedPositions(req: Request, res: Response): Promise<void> {
     await getClosedPositionsInternal(req, res, "calendar-spread");
+}
+export async function getOptionHedgedFuturesClosedPositions(req: Request, res: Response): Promise<void> {
+    await getClosedPositionsInternal(req, res, "option-hedged-futures");
 }
 export async function getOptionsClosedPositions(req: Request, res: Response): Promise<void> {
     await getOptionsClosedPositionsInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesOptionsClosedPositions(req: Request, res: Response): Promise<void> {
+    await getOptionsClosedPositionsInternal(req, res, "option-hedged-futures");
+}
 export async function clearCalendarSpreadClosedPositions(req: Request, res: Response): Promise<void> {
     await clearOptionsScalperClosedPositionsInternal(req, res, "calendar-spread");
+}
+export async function clearOptionHedgedFuturesClosedPositions(req: Request, res: Response): Promise<void> {
+    await clearOptionsScalperClosedPositionsInternal(req, res, "option-hedged-futures");
 }
 export async function clearCalendarSpreadOptionsClosedPositions(req: Request, res: Response): Promise<void> {
     await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "calendar-spread", "options");
 }
+export async function clearOptionHedgedFuturesOptionsClosedPositions(req: Request, res: Response): Promise<void> {
+    await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "option-hedged-futures", "options");
+}
 export async function clearCalendarSpreadFuturesClosedPositions(req: Request, res: Response): Promise<void> {
     await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "calendar-spread", "futures");
+}
+export async function clearOptionHedgedFuturesFuturesClosedPositions(req: Request, res: Response): Promise<void> {
+    await clearOptionsScalperClosedPositionsByTypeInternal(req, res, "option-hedged-futures", "futures");
 }
 export async function deleteCalendarSpreadClosedPosition(req: Request, res: Response): Promise<void> {
     await deleteOptionsScalperClosedPositionInternal(req, res, "calendar-spread");
 }
+export async function deleteOptionHedgedFuturesClosedPosition(req: Request, res: Response): Promise<void> {
+    await deleteOptionsScalperClosedPositionInternal(req, res, "option-hedged-futures");
+}
 export async function updateCalendarSpreadClosedPosition(req: Request, res: Response): Promise<void> {
     await updateOptionsScalperClosedPositionInternal(req, res, "calendar-spread");
 }
-// Calendar Spread only: move a Closed Positions row back to Open Positions.
-// Re-opens the SAME contract at the live LTP (fresh entry/charges),
+export async function updateOptionHedgedFuturesClosedPosition(req: Request, res: Response): Promise<void> {
+    await updateOptionsScalperClosedPositionInternal(req, res, "option-hedged-futures");
+}
+// Calendar Spread / Option Hedged Futures: move a Closed Positions row back to Open
+// Positions. Re-opens the SAME contract at the live LTP (fresh entry/charges),
 // keeping stored % TP / % SL so premium tracking resumes.
 // PAPER-ONLY bookkeeping locally: no Delta Exchange order is placed.
 export async function restoreCalendarSpreadClosedPosition(req: Request, res: Response): Promise<void> {
+    await restoreCalendarSpreadClosedPositionInternal(req, res, "calendar-spread");
+}
+export async function restoreOptionHedgedFuturesClosedPosition(req: Request, res: Response): Promise<void> {
+    await restoreCalendarSpreadClosedPositionInternal(req, res, "option-hedged-futures");
+}
+async function restoreCalendarSpreadClosedPositionInternal(req: Request, res: Response, pStrategyCode: RollingFuturesLtStrategyCode): Promise<void> {
     const vUserId = getAccountId(req);
     if (!vUserId) {
         res.status(401).json({ status: "warning", message: "Sign in to continue." });
@@ -25855,14 +26329,14 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
         res.status(400).json({ status: "warning", message: "Closed position ID is required." });
         return;
     }
-    const vLockKey = `${getManualFutureOrderLockKey(vUserId, "calendar-spread")}::closed-restore`;
+    const vLockKey = `${getManualFutureOrderLockKey(vUserId, pStrategyCode)}::closed-restore`;
     if (gAutoTraderCycleLocks.has(vLockKey)) {
         res.status(409).json({ status: "warning", message: "Another position change is in progress. Please wait for it to finish." });
         return;
     }
     gAutoTraderCycleLocks.add(vLockKey);
     try {
-        const arrClosed = await listOptionsScalperPaperClosedPositions(vUserId, "calendar-spread");
+        const arrClosed = await listOptionsScalperPaperClosedPositions(vUserId, pStrategyCode);
         const objClosed = arrClosed.find((objRow) => String(objRow.closeId || "").trim() === vCloseId);
         if (!objClosed) {
             res.status(404).json({ status: "warning", message: "Closed position was not found." });
@@ -25875,8 +26349,8 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
         }
         const vSide = String(objClosed.side || "").trim().toUpperCase() === "BUY" ? "BUY" : "SELL";
         const vQty = Math.max(1, Math.floor(Number(objClosed.qty || 0)));
-        const objProfile = await readLiveProfile(vUserId, "calendar-spread");
-        const arrExisting = await listRollingFuturesLtImportedPositions(vUserId, "calendar-spread");
+        const objProfile = await readLiveProfile(vUserId, pStrategyCode);
+        const arrExisting = await listRollingFuturesLtImportedPositions(vUserId, pStrategyCode);
         const arrBase = arrExisting;
         const bIsFuture = isFutureContractSymbol(vContractName);
         const objTicker = await getLiveOptionTicker(vContractName);
@@ -25885,7 +26359,7 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
         let objRestored: RollingFuturesLtImportedPositionRecord;
         if (bIsFuture) {
             const vSymbol = normalizeSymbolValue(String(objMeta.symbol || vContractName.split("-")[0] || "BTC"));
-            const objPaperOpen = await buildOptionsScalperPaperFutureOpen(vUserId, "calendar-spread", {
+            const objPaperOpen = await buildOptionsScalperPaperFutureOpen(vUserId, pStrategyCode, {
                 action: vSide === "BUY" ? "buy" : "sell",
                 symbol: vSymbol,
                 qty: vQty,
@@ -25913,7 +26387,7 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
                 return;
             }
             const vSymbol = normalizeSymbolValue(String(objMeta.symbol || vContractName.split("-")[1] || "BTC"));
-            const objRowState = getNormalizedOptionRowUiState(getMergedUiState(objProfile), "calendar-spread", 1);
+            const objRowState = getNormalizedOptionRowUiState(getMergedUiState(objProfile), pStrategyCode, 1);
             const vEntryCharge = await estimateTrackedPositionCharge({
                 contractName: vContractName, qty: vQty, entryPrice: vEntryPrice, markPrice: vEntryPrice
             }, undefined, getLotSizeForSymbol(vSymbol));
@@ -25921,7 +26395,7 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
             const vSlPct = normalizeCalendarSpreadSlPctValue(objMeta.stopLossDelta ?? objRowState.slD) ?? 20;
             objRestored = {
                 userId: vUserId,
-                strategyCode: "calendar-spread",
+                strategyCode: pStrategyCode,
                 importId: crypto.randomUUID(),
                 contractName: vContractName,
                 side: vSide,
@@ -25954,26 +26428,26 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
         // No same-contract purge: the restored row always gets a fresh importId,
         // so stale hidden dup rows coexist harmlessly and no live row is ever
         // dropped by a restore. Duplicates are collapsed on read by importId.
-        const arrSaved = await replaceRollingFuturesLtImportedPositions(vUserId, "calendar-spread", [...arrExisting, objRestored]);
+        const arrSaved = await replaceRollingFuturesLtImportedPositions(vUserId, pStrategyCode, [...arrExisting, objRestored]);
         // Defensive: confirm nothing else vanished in the write. If the
         // persisted set is smaller than expected, re-read storage and merge any
         // missing rows back instead of silently dropping positions.
-        const arrVerify = await listRollingFuturesLtImportedPositions(vUserId, "calendar-spread");
+        const arrVerify = await listRollingFuturesLtImportedPositions(vUserId, pStrategyCode);
         const setVerifyIds = new Set(arrVerify.map((objRow) => String(objRow.importId || "").trim()));
         const arrMissing = [...arrBase, objRestored].filter((objRow) => !setVerifyIds.has(String(objRow.importId || "").trim()));
         let arrFinal = arrSaved;
         if (arrMissing.length) {
-            arrFinal = await replaceRollingFuturesLtImportedPositions(vUserId, "calendar-spread", [...arrVerify, ...arrMissing]);
+            arrFinal = await replaceRollingFuturesLtImportedPositions(vUserId, pStrategyCode, [...arrVerify, ...arrMissing]);
             await logFuturesEvent(
-                vUserId, "calendar-spread", "engine_warning", "warning", "Restore Row Reconciled",
+                vUserId, pStrategyCode, "engine_warning", "warning", "Restore Row Reconciled",
                 `Restore of ${vContractName} re-added ${arrMissing.length} missing open row(s).`,
                 { contractName: vContractName, closeId: vCloseId, reason: "closed_restore_reconcile" }
             );
         }
-        await deleteOptionsScalperPaperClosedPosition(vUserId, "calendar-spread", vCloseId);
-        await syncOptionsScalperRecoveryMetricsFromPaperClosedPositions(vUserId, await readLiveProfile(vUserId, "calendar-spread"));
+        await deleteOptionsScalperPaperClosedPosition(vUserId, pStrategyCode, vCloseId);
+        await syncOptionsScalperRecoveryMetricsFromPaperClosedPositions(vUserId, await readLiveProfile(vUserId, pStrategyCode));
         await logFuturesEvent(
-            vUserId, "calendar-spread",
+            vUserId, pStrategyCode,
             bIsFuture ? "future_opened" : "option_opened",
             "success",
             "Closed Position Restored",
@@ -25985,7 +26459,7 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
             message: `${vContractName} restored to Open Positions.`,
             data: {
                 importId: objRestored.importId,
-                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, "calendar-spread", arrFinal)
+                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, pStrategyCode, arrFinal)
             }
         });
     }
@@ -26002,20 +26476,38 @@ export async function restoreCalendarSpreadClosedPosition(req: Request, res: Res
 export async function getCalendarSpreadEvents(req: Request, res: Response): Promise<void> {
     await getEventsInternal(req, res, "calendar-spread");
 }
+export async function getOptionHedgedFuturesEvents(req: Request, res: Response): Promise<void> {
+    await getEventsInternal(req, res, "option-hedged-futures");
+}
 export async function clearCalendarSpreadEventsController(req: Request, res: Response): Promise<void> {
     await clearEventsInternal(req, res, "calendar-spread");
+}
+export async function clearOptionHedgedFuturesEventsController(req: Request, res: Response): Promise<void> {
+    await clearEventsInternal(req, res, "option-hedged-futures");
 }
 export async function deleteCalendarSpreadEventController(req: Request, res: Response): Promise<void> {
     await deleteEventInternal(req, res, "calendar-spread");
 }
+export async function deleteOptionHedgedFuturesEventController(req: Request, res: Response): Promise<void> {
+    await deleteEventInternal(req, res, "option-hedged-futures");
+}
 export async function executeCalendarSpreadKillSwitch(req: Request, res: Response): Promise<void> {
     await executeKillSwitchInternal(req, res, "calendar-spread");
+}
+export async function executeOptionHedgedFuturesKillSwitch(req: Request, res: Response): Promise<void> {
+    await executeKillSwitchInternal(req, res, "option-hedged-futures");
 }
 export async function updateCalendarSpreadRecoveryMetrics(req: Request, res: Response): Promise<void> {
     await updateRecoveryMetricsInternal(req, res, "calendar-spread");
 }
+export async function updateOptionHedgedFuturesRecoveryMetrics(req: Request, res: Response): Promise<void> {
+    await updateRecoveryMetricsInternal(req, res, "option-hedged-futures");
+}
 export async function recalculateCalendarSpreadRecoveryTotalPnl(req: Request, res: Response): Promise<void> {
     await recalculateRecoveryTotalPnlInternal(req, res, "calendar-spread");
+}
+export async function recalculateOptionHedgedFuturesRecoveryTotalPnl(req: Request, res: Response): Promise<void> {
+    await recalculateRecoveryTotalPnlInternal(req, res, "option-hedged-futures");
 }
 
 // ============================================================
@@ -26115,13 +26607,5 @@ export async function updateStraddleDemoRecoveryMetrics(req: Request, res: Respo
 export async function recalculateStraddleDemoRecoveryTotalPnl(req: Request, res: Response): Promise<void> {
     await recalculateRecoveryTotalPnlInternal(req, res, "straddle-demo");
 }
-
-
-
-
-
-
-
-
 
 

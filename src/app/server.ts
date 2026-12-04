@@ -24,7 +24,7 @@ import {
     renderOptionHedgedFuturesPage
 } from "../api/controllers/strategyfo-paper-controller";
 import { renderManageTradesPage } from "../api/controllers/users-controller";
-import { buildOpenPositionsPayload, recoverRollingFuturesLtAutoTraderCycles, syncCoveredOptionsRenkoRuntimeAndMaybeAutoTrade, syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade, syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade } from "../api/controllers/rolling-futures-lt-controller";
+import { buildOpenPositionsPayload, recoverRollingFuturesLtAutoTraderCycles, syncCoveredOptionsRenkoRuntimeAndMaybeAutoTrade, syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade, syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade, syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade } from "../api/controllers/rolling-futures-lt-controller";
 import { loadRollingFuturesLtRuntime } from "../storage/rolling-futures-lt-runtime-store";
 import { ensureLiveTickerSymbols, getLiveMarketSnapshot } from "../strategies/rolling-options-pt-de/market-data";
 import type { RollingOptionsPtDeConfig } from "../strategies/rolling-options-pt-de/types";
@@ -233,16 +233,16 @@ renderManageTradesPage);
             // released there to avoid double-decrementing it.
         });
         // Dedicated open-positions push streams. Each path is bound to its own
-        // strategy code, so the positions streamed to Calendar Spread are read
-        // from the calendar-spread partition only and cannot surface another
-        // page's positions.
+        // strategy code, so the positions streamed to Calendar Spread come only
+        // from the calendar-spread partition and the positions streamed to Option
+        // Hedged Futures come only from the option-hedged-futures partition.
         const vOpenPositionsStrategyCode = resolveOpenPositionsStreamStrategyCode(objUrl.pathname);
         if (vOpenPositionsStrategyCode) {
             let closed = false;
             let timerRef: NodeJS.Timeout | null = null;
             let tickInFlight = false;
             let tickPending = false;
-            const vStreamPrefix = vOpenPositionsStrategyCode === "calendar-spread" ? "calendar_spread" : "strangle";
+            const vStreamPrefix = vOpenPositionsStrategyCode === "calendar-spread" ? "calendar_spread" : "option_hedged_futures";
 
             const sendTick = async (): Promise<void> => {
                 if (closed || ws.readyState !== WebSocket.OPEN) {
@@ -310,9 +310,10 @@ renderManageTradesPage);
         const lotSize = getDemoRenkoLotSize(symbol);
         const bCoveredRenkoSocket = objUrl.pathname === "/ws/covered-options/renko";
         const bCalendarSpreadSocket = objUrl.pathname === "/ws/calendar-spread/renko";
+        const bOptionHedgedFuturesSocket = objUrl.pathname === "/ws/option-hedged-futures/renko";
         const vRenkoStrategyCode = bCoveredRenkoSocket
             ? "covered-options"
-            : (bCalendarSpreadSocket ? "calendar-spread" : "options-scalper");
+            : (bCalendarSpreadSocket ? "calendar-spread" : (bOptionHedgedFuturesSocket ? "option-hedged-futures" : "options-scalper"));
         let closed = false;
         let timerRef: NodeJS.Timeout | null = null;
         let tickInFlight = false;
@@ -363,12 +364,19 @@ renderManageTradesPage);
                                 bestBidPrice: objSnapshot.bestBidPrice,
                                 bestAskPrice: objSnapshot.bestAskPrice
                             })
-                            : await syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade(userId, {
-                                spotPrice: objSnapshot.spotPrice,
-                                futuresPrice: objSnapshot.futuresPrice,
-                                bestBidPrice: objSnapshot.bestBidPrice,
-                                bestAskPrice: objSnapshot.bestAskPrice
-                            }));
+                            : (bOptionHedgedFuturesSocket
+                                    ? await syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade(userId, {
+                                        spotPrice: objSnapshot.spotPrice,
+                                        futuresPrice: objSnapshot.futuresPrice,
+                                        bestBidPrice: objSnapshot.bestBidPrice,
+                                        bestAskPrice: objSnapshot.bestAskPrice
+                                    })
+                                    : await syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade(userId, {
+                                        spotPrice: objSnapshot.spotPrice,
+                                        futuresPrice: objSnapshot.futuresPrice,
+                                        bestBidPrice: objSnapshot.bestBidPrice,
+                                        bestAskPrice: objSnapshot.bestAskPrice
+                                    })));
                 const objTrackedOpenPositions = await buildOpenPositionsPayload(userId, vRenkoStrategyCode);
                 const objLatestRuntime = objSync.runtime || await loadRollingFuturesLtRuntime(userId, vRenkoStrategyCode);
                 const objPendingConfirmation = objLatestRuntime?.state

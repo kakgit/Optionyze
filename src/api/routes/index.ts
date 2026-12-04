@@ -118,49 +118,93 @@ import {
     getOptionsScalperRsiStatus,
     setOptionsScalperRenkoManualSignal,
     calculateCalendarSpreadRecommendedStartQty,
+    calculateOptionHedgedFuturesRecommendedStartQty,
     checkCalendarSpreadConnection,
+    checkOptionHedgedFuturesConnection,
     clearCalendarSpreadClosedPositions,
+    clearOptionHedgedFuturesClosedPositions,
     clearCalendarSpreadFuturesClosedPositions,
+    clearOptionHedgedFuturesFuturesClosedPositions,
     clearCalendarSpreadOptionsClosedPositions,
+    clearOptionHedgedFuturesOptionsClosedPositions,
     clearCalendarSpreadEventsController,
+    clearOptionHedgedFuturesEventsController,
     clearCalendarSpreadOpenPositions,
+    clearOptionHedgedFuturesOpenPositions,
     closeCalendarSpreadImportedOpenPosition,
+    closeOptionHedgedFuturesImportedOpenPosition,
     confirmCalendarSpreadLiveAction,
+    confirmOptionHedgedFuturesLiveAction,
     deleteCalendarSpreadClosedPosition,
+    deleteOptionHedgedFuturesClosedPosition,
     deleteCalendarSpreadEventController,
+    deleteOptionHedgedFuturesEventController,
     deleteCalendarSpreadOpenPosition,
+    deleteOptionHedgedFuturesOpenPosition,
     disableCalendarSpreadAutoTrader,
+    disableOptionHedgedFuturesAutoTrader,
     enableCalendarSpreadAutoTrader,
+    enableOptionHedgedFuturesAutoTrader,
     executeCalendarSpreadKillSwitch,
+    executeOptionHedgedFuturesKillSwitch,
     executeCalendarSpreadManualFuture,
+    executeOptionHedgedFuturesManualFuture,
     executeCalendarSpreadManualOption,
+    executeOptionHedgedFuturesManualOption,
     executeCalendarSpreadStrategy,
+    executeOptionHedgedFuturesStrategy,
     executeCalendarSpreadTermStructureStrangle,
+    executeOptionHedgedFuturesTermStructureStrangle,
     getCalendarSpreadAccountSummary,
+    getOptionHedgedFuturesAccountSummary,
     getCalendarSpreadClosedPositions,
+    getOptionHedgedFuturesClosedPositions,
     getOptionsClosedPositions,
+    getOptionHedgedFuturesOptionsClosedPositions,
     getCalendarSpreadConnectionStatus,
+    getOptionHedgedFuturesConnectionStatus,
     getCalendarSpreadEvents,
+    getOptionHedgedFuturesEvents,
     getCalendarSpreadImportableOpenPositions,
+    getOptionHedgedFuturesImportableOpenPositions,
     getCalendarSpreadIndicator,
+    getOptionHedgedFuturesIndicator,
     getCalendarSpreadMarketDataStatus,
+    getOptionHedgedFuturesMarketDataStatus,
     getCalendarSpreadAtmOption,
+    getOptionHedgedFuturesAtmOption,
     getCalendarSpreadTermStructure,
+    getOptionHedgedFuturesTermStructure,
     getCalendarSpreadOpenPositions,
+    getOptionHedgedFuturesOpenPositions,
     getCalendarSpreadProfile,
+    getOptionHedgedFuturesProfile,
     getCalendarSpreadRsiStatus,
+    getOptionHedgedFuturesRsiStatus,
     getCalendarSpreadRuntimeStatus,
+    getOptionHedgedFuturesRuntimeStatus,
     rejectCalendarSpreadLiveAction,
+    rejectOptionHedgedFuturesLiveAction,
     recalculateCalendarSpreadRecoveryTotalPnl,
+    recalculateOptionHedgedFuturesRecoveryTotalPnl,
     reconcileCalendarSpreadOpenPositions,
+    reconcileOptionHedgedFuturesOpenPositions,
     reenterCalendarSpreadOpenPosition,
+    reenterOptionHedgedFuturesOpenPosition,
     restoreCalendarSpreadClosedPosition,
+    restoreOptionHedgedFuturesClosedPosition,
     updateCalendarSpreadOpenPositionQty,
+    updateOptionHedgedFuturesOpenPositionQty,
     saveCalendarSpreadOpenPositions,
+    saveOptionHedgedFuturesOpenPositions,
     saveCalendarSpreadProfile,
+    saveOptionHedgedFuturesProfile,
     setCalendarSpreadRenkoManualSignal,
+    setOptionHedgedFuturesRenkoManualSignal,
     updateCalendarSpreadClosedPosition,
+    updateOptionHedgedFuturesClosedPosition,
     updateCalendarSpreadRecoveryMetrics,
+    updateOptionHedgedFuturesRecoveryMetrics,
     listCoveredOptionsVerifierRunningUsers,
     listRenkoOptionsVerifierRunningUsers,
     getRollingFuturesLtDualAccountSummary,
@@ -905,143 +949,142 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     });
 
     // -----------------------------------------------------------------------
-    // Option Hedged Futures routes — share the same controller functions and
-    // "calendar-spread" strategy code as Calendar Spread. Data is partitioned
-    // by (userId, strategyCode), so Option Hedged Futures reads/writes the
-    // calendar-spread partition until a dedicated strategy code is introduced.
+    // Option Hedged Futures routes — dedicated handlers bound to the isolated
+    // "option-hedged-futures" strategy code, so this page never reads or writes
+    // Calendar Spread state and vice versa.
     // -----------------------------------------------------------------------
     objRouter.get("/option-hedged-futures/profile", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadProfile(req, res);
+        await getOptionHedgedFuturesProfile(req, res);
     });
     objRouter.post("/option-hedged-futures/profile", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await saveCalendarSpreadProfile(req, res);
+        await saveOptionHedgedFuturesProfile(req, res);
     });
     objRouter.get("/option-hedged-futures/connection/status", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadConnectionStatus(req, res);
+        await getOptionHedgedFuturesConnectionStatus(req, res);
     });
     objRouter.get("/option-hedged-futures/runtime", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadRuntimeStatus(req, res);
+        await getOptionHedgedFuturesRuntimeStatus(req, res);
     });
     objRouter.post("/option-hedged-futures/connection/check", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await checkCalendarSpreadConnection(req, res);
+        await checkOptionHedgedFuturesConnection(req, res);
     });
     objRouter.post("/option-hedged-futures/auto-trader/start", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await enableCalendarSpreadAutoTrader(req, res);
+        await enableOptionHedgedFuturesAutoTrader(req, res);
     });
     objRouter.post("/option-hedged-futures/auto-trader/stop", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await disableCalendarSpreadAutoTrader(req, res);
+        await disableOptionHedgedFuturesAutoTrader(req, res);
     });
     objRouter.get("/option-hedged-futures/account-summary", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadAccountSummary(req, res);
+        await getOptionHedgedFuturesAccountSummary(req, res);
     });
     objRouter.get("/option-hedged-futures/indicator", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadIndicator(req, res);
+        await getOptionHedgedFuturesIndicator(req, res);
     });
     objRouter.get("/option-hedged-futures/atm-option", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadAtmOption(req, res);
+        await getOptionHedgedFuturesAtmOption(req, res);
     });
     objRouter.get("/option-hedged-futures/term-structure", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadTermStructure(req, res);
+        await getOptionHedgedFuturesTermStructure(req, res);
     });
     objRouter.post("/option-hedged-futures/term-structure/execute-strangle", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await executeCalendarSpreadTermStructureStrangle(req, res);
+        await executeOptionHedgedFuturesTermStructureStrangle(req, res);
     });
     objRouter.get("/option-hedged-futures/rsi", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadRsiStatus(req, res);
+        await getOptionHedgedFuturesRsiStatus(req, res);
     });
     objRouter.post("/option-hedged-futures/renko/manual-signal", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await setCalendarSpreadRenkoManualSignal(req, res);
+        await setOptionHedgedFuturesRenkoManualSignal(req, res);
     });
     objRouter.post("/option-hedged-futures/start-qty/calculate", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await calculateCalendarSpreadRecommendedStartQty(req, res);
+        await calculateOptionHedgedFuturesRecommendedStartQty(req, res);
     });
     objRouter.post("/option-hedged-futures/manual/future", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await executeCalendarSpreadManualFuture(req, res);
+        await executeOptionHedgedFuturesManualFuture(req, res);
     });
     objRouter.post("/option-hedged-futures/manual/option", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await executeCalendarSpreadManualOption(req, res);
+        await executeOptionHedgedFuturesManualOption(req, res);
     });
     objRouter.post("/option-hedged-futures/strategy/execute", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await executeCalendarSpreadStrategy(req, res);
+        await executeOptionHedgedFuturesStrategy(req, res);
     });
     objRouter.post("/option-hedged-futures/live-action/confirm", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await confirmCalendarSpreadLiveAction(req, res);
+        await confirmOptionHedgedFuturesLiveAction(req, res);
     });
     objRouter.post("/option-hedged-futures/live-action/reject", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await rejectCalendarSpreadLiveAction(req, res);
+        await rejectOptionHedgedFuturesLiveAction(req, res);
     });
 
     objRouter.get("/option-hedged-futures/open-positions/importable", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadImportableOpenPositions(req, res);
+        await getOptionHedgedFuturesImportableOpenPositions(req, res);
     });
     objRouter.get("/option-hedged-futures/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadOpenPositions(req, res);
+        await getOptionHedgedFuturesOpenPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await saveCalendarSpreadOpenPositions(req, res);
+        await saveOptionHedgedFuturesOpenPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await deleteCalendarSpreadOpenPosition(req, res);
+        await deleteOptionHedgedFuturesOpenPosition(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await clearCalendarSpreadOpenPositions(req, res);
+        await clearOptionHedgedFuturesOpenPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/reconcile", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await reconcileCalendarSpreadOpenPositions(req, res);
+        await reconcileOptionHedgedFuturesOpenPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/reenter", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await reenterCalendarSpreadOpenPosition(req, res);
+        await reenterOptionHedgedFuturesOpenPosition(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/update-qty", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await updateCalendarSpreadOpenPositionQty(req, res);
+        await updateOptionHedgedFuturesOpenPositionQty(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions/close", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await closeCalendarSpreadImportedOpenPosition(req, res);
+        await closeOptionHedgedFuturesImportedOpenPosition(req, res);
     });
     objRouter.post("/option-hedged-futures/kill-switch", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await executeCalendarSpreadKillSwitch(req, res);
+        await executeOptionHedgedFuturesKillSwitch(req, res);
     });
     objRouter.get("/option-hedged-futures/market-data-status", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadMarketDataStatus(req, res);
+        await getOptionHedgedFuturesMarketDataStatus(req, res);
     });
     objRouter.post("/option-hedged-futures/metrics/update", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await updateCalendarSpreadRecoveryMetrics(req, res);
+        await updateOptionHedgedFuturesRecoveryMetrics(req, res);
     });
     objRouter.post("/option-hedged-futures/metrics/recalculate-total-pnl", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await recalculateCalendarSpreadRecoveryTotalPnl(req, res);
+        await recalculateOptionHedgedFuturesRecoveryTotalPnl(req, res);
     });
     objRouter.get("/option-hedged-futures/closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadClosedPositions(req, res);
+        await getOptionHedgedFuturesClosedPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await clearCalendarSpreadClosedPositions(req, res);
+        await clearOptionHedgedFuturesClosedPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/closed-positions/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await deleteCalendarSpreadClosedPosition(req, res);
+        await deleteOptionHedgedFuturesClosedPosition(req, res);
     });
     objRouter.post("/option-hedged-futures/closed-positions/update", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await updateCalendarSpreadClosedPosition(req, res);
+        await updateOptionHedgedFuturesClosedPosition(req, res);
     });
     objRouter.post("/option-hedged-futures/closed-positions/restore", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await restoreCalendarSpreadClosedPosition(req, res);
+        await restoreOptionHedgedFuturesClosedPosition(req, res);
     });
     objRouter.get("/option-hedged-futures/options-closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getOptionsClosedPositions(req, res);
+        await getOptionHedgedFuturesOptionsClosedPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/options-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await clearCalendarSpreadOptionsClosedPositions(req, res);
+        await clearOptionHedgedFuturesOptionsClosedPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/futures-closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await clearCalendarSpreadFuturesClosedPositions(req, res);
+        await clearOptionHedgedFuturesFuturesClosedPositions(req, res);
     });
     objRouter.get("/option-hedged-futures/events", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await getCalendarSpreadEvents(req, res);
+        await getOptionHedgedFuturesEvents(req, res);
     });
     objRouter.post("/option-hedged-futures/events/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await deleteCalendarSpreadEventController(req, res);
+        await deleteOptionHedgedFuturesEventController(req, res);
     });
     objRouter.post("/option-hedged-futures/events/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
-        await clearCalendarSpreadEventsController(req, res);
+        await clearOptionHedgedFuturesEventsController(req, res);
     });
 
     objRouter.get("/straddle-demo/profile", requireAuthApi, requireFreshPasswordApi, async (req, res) => {

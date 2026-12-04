@@ -443,8 +443,23 @@
 
                 <div class="rolling-futures-demo-grid row calendar-spread-futures-row">
                     <div class="rolling-demo-field calendar-spread-futures-qty">
-                        <label for="txtCalendarSpreadFutQty">Fut Qty</label>
+                        <label for="txtCalendarSpreadFutQty">Fut Start Qty</label>
                         <input type="number" min="1" step="1" id="txtCalendarSpreadFutQty" value="1" />
+                    </div>
+                    <div class="rolling-demo-field calendar-spread-futures-qty-multi">
+                        <label for="ddlCalendarSpreadQtyMultiType">Qty Multi Type</label>
+                        <select id="ddlCalendarSpreadQtyMultiType">
+                            <option value="step">Step</option>
+                            <option value="martingale">Martingale</option>
+                        </select>
+                    </div>
+                    <div class="rolling-demo-field calendar-spread-futures-loss2recover">
+                        <label for="txtCalendarSpreadLoss2Recover">Loss 2 Recover</label>
+                        <input type="number" min="0" step="1" id="txtCalendarSpreadLoss2Recover" value="0" />
+                    </div>
+                    <div class="rolling-demo-field calendar-spread-futures-nextqty">
+                        <label for="txtCalendarSpreadNextQty">Next Qty</label>
+                        <input type="number" min="1" step="1" id="txtCalendarSpreadNextQty" value="1" />
                     </div>
                     <div class="rolling-demo-field">
                         <label>&nbsp;</label>

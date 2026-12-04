@@ -75,6 +75,9 @@
         autoTraderButton: document.getElementById("btnRollingFuturesDemoAutoTrader"),
         // Option Hedged Futures Futures controls (page-local only).
         futQty: document.getElementById("txtCalendarSpreadFutQty"),
+        futQtyMultiType: document.getElementById("ddlCalendarSpreadQtyMultiType"),
+        futLoss2Recover: document.getElementById("txtCalendarSpreadLoss2Recover"),
+        futNextQty: document.getElementById("txtCalendarSpreadNextQty"),
         buyFutButton: document.getElementById("btnCalendarSpreadBuyFut"),
         sellFutButton: document.getElementById("btnCalendarSpreadSellFut"),
         // Option Hedged Futures Hedge controls (page-local only, persisted like other controls).
@@ -329,6 +332,7 @@
     let connectionState = "not_selected";
     let displayedPositions = [];
     let previousOpenPositionCount = 0;
+    let previousFuturesRows = []; 0;
     let openPositionSideEffectsRefreshTimer = null;
     let openPositionsPage = 1;
     let importablePositions = [];
@@ -1544,12 +1548,12 @@
         socket.onmessage = function (event) {
             try {
                 const payload = JSON.parse(String(event.data || ""));
-                if (payload && payload.type === "calendar_spread_open_positions_state" && payload.trackedOpenPositions) {
+                if (payload && payload.type === "option_hedged_futures_open_positions_state" && payload.trackedOpenPositions) {
                     lastWebSocketOpenPositionsUpdateAt = Date.now();
                     scheduleOpenPositionsRender(payload.trackedOpenPositions);
                     return;
                 }
-                if (payload && payload.type === "calendar_spread_open_positions_error") {
+                if (payload && payload.type === "option_hedged_futures_open_positions_error") {
                     setStatus(ids.pageStatus, String(payload.message || "Unable to load Option Hedged Futures open positions."), "danger");
                 }
             }
@@ -2325,6 +2329,9 @@
             bsFutQty: "1",
             // Option Hedged Futures Futures qty (page-local only, persisted like other controls).
             calendarSpreadFutQty: "1",
+            calendarSpreadFutQtyMultiType: "step",
+            calendarSpreadFutLoss2Recover: "0",
+            calendarSpreadFutNextQty: "1",
             // Option Hedged Futures Hedge controls (page-local only, persisted like other controls).
             calendarSpreadHedgeType: "futures",
             calendarSpreadHedgeSide: "opp",
@@ -2420,6 +2427,7 @@
             defaultState[keys.tpD] = defaults.tpD;
             defaultState[keys.slD] = defaults.slD;
             defaultState[keys.oppLegPct] = defaults.oppLegPct;
+            defaultState[keys.reEntryMethod] = defaults.reEntryMethod;
             defaultState[keys.reEnter] = defaults.reEnter;
         });
         return defaultState;
@@ -4144,6 +4152,9 @@
             bsFutQty: getInputValue(ids.bsFutQty, "1"),
             // Option Hedged Futures Futures qty (page-local only, persisted like other controls).
             calendarSpreadFutQty: getInputValue(ids.futQty, "1"),
+            calendarSpreadFutQtyMultiType: getInputValue(ids.futQtyMultiType, "step"),
+            calendarSpreadFutLoss2Recover: getInputValue(ids.futLoss2Recover, "0"),
+            calendarSpreadFutNextQty: getInputValue(ids.futNextQty, getInputValue(ids.futQty, "1")),
             // Option Hedged Futures Hedge controls (page-local only, persisted like other controls).
             calendarSpreadHedgeType: String(ids.hedgeType?.value || "futures").trim(),
             calendarSpreadHedgeSide: (ids.hedgeSideSame?.checked === true ? "same" : "opp"),
@@ -4280,6 +4291,9 @@
             setInputValue(ids.bsFutQty, objUiState.bsFutQty);
             // Option Hedged Futures Futures qty (page-local only, persisted like other controls).
             setInputValue(ids.futQty, objUiState.calendarSpreadFutQty ?? objUiState.bsFutQty ?? "1");
+            setInputValue(ids.futQtyMultiType, objUiState.calendarSpreadFutQtyMultiType ?? "step");
+            setInputValue(ids.futLoss2Recover, objUiState.calendarSpreadFutLoss2Recover ?? "0");
+            setInputValue(ids.futNextQty, objUiState.calendarSpreadFutNextQty ?? objUiState.calendarSpreadFutQty ?? "1");
             // Option Hedged Futures Hedge controls (page-local only, persisted like other controls).
             setInputValue(ids.hedgeType, String(objUiState.calendarSpreadHedgeType || "futures").trim());
             setRadioValue(ids.hedgeSideSame, objUiState.calendarSpreadHedgeSide === "same");
@@ -5341,6 +5355,28 @@
         return true;
     }
 
+    // Futures qty recovery: compare the previous tracked futures snapshot with
+    // the current one. Rows that disappeared are treated as closed. A close with
+    // negative last-known PNL accumulates Loss 2 Recover and grows Next Qty
+    // (Step adds Fut Start Qty, Martingale doubles). A non-negative close resets
+    // Loss 2 Recover to 0 and Next Qty back to Fut Start Qty.
+    // Server is authoritative for futures qty recovery: adopt persisted Loss 2 Recover /
+    // Next Qty from each open-positions payload (the engine persists on every futures
+    // close, browser open or not). Local snapshot diffing only re-baselines the row list,
+    // it never computes recovery itself, so server + client can never double-count.
+    function syncFuturesQtyRecoveryFromPayload(payload) {
+        var objRec = payload && payload.futQtyRecovery ? payload.futQtyRecovery : null;
+        if (objRec) {
+            if (ids.futQtyMultiType && objRec.multiType) { ids.futQtyMultiType.value = String(objRec.multiType) === "martingale" ? "martingale" : "step"; }
+            if (ids.futQty && objRec.startQty) { ids.futQty.value = String(objRec.startQty); }
+            if (ids.futLoss2Recover && objRec.loss2Recover !== undefined) { ids.futLoss2Recover.value = String(objRec.loss2Recover); }
+            if (ids.futNextQty && objRec.nextQty) { ids.futNextQty.value = String(objRec.nextQty); }
+        }
+        var arrRows = Array.isArray(payload && payload.positions) ? payload.positions : [];
+        previousFuturesRows = arrRows.filter(isCalendarSpreadFutureRow).slice();
+    }
+
+
     function formatFuturesDateTime(value) {
         return formatDateTimeDisplay(value);
     }
@@ -5460,6 +5496,7 @@
         // the dedicated Futures Open Positions section below.
         const arrRows = arrAllRows.filter(function (row) { return !isCalendarSpreadFutureRow(row); });
         renderCalendarSpreadFuturesPositions(arrAllRows);
+        syncFuturesQtyRecoveryFromPayload(objPayload);
         // Compute options-only totals (futures are rendered separately with their own totals).
         const objTotals = buildFallbackOpenPositionSourceTotals(arrRows);
         const vPreviousOpenCount = previousOpenPositionCount;
@@ -6881,6 +6918,9 @@
         ids.bsFutQty,
         // Option Hedged Futures Futures qty (page-local only, persisted like other controls).
         ids.futQty,
+        ids.futQtyMultiType,
+        ids.futLoss2Recover,
+        ids.futNextQty,
         // Option Hedged Futures Hedge controls (page-local only, persisted like other controls).
         ids.hedgeType,
         ids.hedgeSideSame,
@@ -7409,7 +7449,7 @@ ids.closedAltFromDate?.addEventListener("change", function () {
         });
     });
     ids.buyFutButton?.addEventListener("click", function () {
-        void placeManualFuture("BUY", ids.futQty?.value).then(function (objResult) {
+        void placeManualFuture("BUY", ids.futNextQty?.value).then(function (objResult) {
             const objData = objResult?.data || {};
             const objOrder = objData.order || {};
             const trackedPayload = objData.trackedOpenPositions || null;
@@ -7430,7 +7470,7 @@ ids.closedAltFromDate?.addEventListener("change", function () {
         });
     });
     ids.sellFutButton?.addEventListener("click", function () {
-        void placeManualFuture("SELL", ids.futQty?.value).then(function (objResult) {
+        void placeManualFuture("SELL", ids.futNextQty?.value).then(function (objResult) {
             const objData = objResult?.data || {};
             const objOrder = objData.order || {};
             const trackedPayload = objData.trackedOpenPositions || null;
@@ -8606,4 +8646,3 @@ ids.closedAltPositionsBody?.addEventListener("click", function (event) {
     startConnectionPolling();
     startConfirmationPolling();
 })();
-
