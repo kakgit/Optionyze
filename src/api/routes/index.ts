@@ -177,6 +177,7 @@ import {
     getOptionHedgedFuturesTermStructure,
     getCalendarSpreadOpenPositions,
     getOptionHedgedFuturesOpenPositions,
+    getOptionHedgedFuturesLiveFuturesPositions,
     getCalendarSpreadProfile,
     getOptionHedgedFuturesProfile,
     getCalendarSpreadRsiStatus,
@@ -1019,6 +1020,9 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     });
     objRouter.get("/option-hedged-futures/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getOptionHedgedFuturesOpenPositions(req, res);
+    });
+    objRouter.get("/option-hedged-futures/futures-live-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getOptionHedgedFuturesLiveFuturesPositions(req, res);
     });
     objRouter.post("/option-hedged-futures/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await saveOptionHedgedFuturesOpenPositions(req, res);

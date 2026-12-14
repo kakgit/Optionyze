@@ -258,24 +258,49 @@ export async function saveRollingFuturesLtProfile(
 
 export async function listRollingFuturesLtImportedPositions(
     pUserId: string,
-    pStrategyCode: RollingFuturesLtStrategyCode
+    pStrategyCode: RollingFuturesLtStrategyCode,
+    pProfileId?: string
 ): Promise<RollingFuturesLtImportedPositionRecord[]> {
     const vUserId = String(pUserId || "").trim();
+    // Optional portfolio scoping: when a Delta API profile id is supplied only
+    // positions tagged with metadata.apiProfileId for that portfolio are
+    // returned. Callers that omit the argument keep the previous behaviour, so
+    // every existing strategy (calendar-spread, covered-options, ...) is
+    // unaffected.
+    const vProfileId = String(pProfileId || "").trim();
     if (isPostgresConfigured()) {
         const objPool = getPostgresPool();
-        const objResult = await objPool.query<RollingFuturesLtImportedPositionRow>(`
-            SELECT user_id, strategy_code, import_id, contract_name, side, qty, entry_price, mark_price, charges, pnl, margin, liquidation_price, metadata_json, opened_at, updated_at
-            FROM optionyze_rolling_futures_lt_positions
-            WHERE user_id = $1
-              AND strategy_code = $2
-            ORDER BY updated_at DESC, import_id ASC
-        `, [vUserId, pStrategyCode]);
+        const objResult = vProfileId
+            ? await objPool.query<RollingFuturesLtImportedPositionRow>(`
+                SELECT user_id, strategy_code, import_id, contract_name, side, qty, entry_price, mark_price, charges, pnl, margin, liquidation_price, metadata_json, opened_at, updated_at
+                FROM optionyze_rolling_futures_lt_positions
+                WHERE user_id = $1
+                  AND strategy_code = $2
+                  AND metadata_json->>'apiProfileId' = $3
+                ORDER BY updated_at DESC, import_id ASC
+            `, [vUserId, pStrategyCode, vProfileId])
+            : await objPool.query<RollingFuturesLtImportedPositionRow>(`
+                SELECT user_id, strategy_code, import_id, contract_name, side, qty, entry_price, mark_price, charges, pnl, margin, liquidation_price, metadata_json, opened_at, updated_at
+                FROM optionyze_rolling_futures_lt_positions
+                WHERE user_id = $1
+                  AND strategy_code = $2
+                ORDER BY updated_at DESC, import_id ASC
+            `, [vUserId, pStrategyCode]);
         return objResult.rows.map(mapPositionRow);
     }
 
     const arrRows = await loadAllPositionsJson();
     return arrRows
         .filter((objRow) => objRow.userId === vUserId && objRow.strategyCode === pStrategyCode)
+        .filter((objRow) => {
+            if (!vProfileId) {
+                return true;
+            }
+            const objMeta = objRow.metadata && typeof objRow.metadata === "object"
+                ? objRow.metadata as Record<string, unknown>
+                : {};
+            return String(objMeta.apiProfileId || "").trim() === vProfileId;
+        })
         .sort((objA, objB) => String(objB.updatedAt).localeCompare(String(objA.updatedAt)));
 }
 

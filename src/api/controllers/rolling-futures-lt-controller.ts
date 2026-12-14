@@ -4828,7 +4828,8 @@ function mapLivePosition(
     pRow: DeltaPositionRow,
     pStrategyCode: RollingFuturesLtStrategyCode,
     pUserId: string,
-    pIndex: number
+    pIndex: number,
+    pProfileId?: string
 ): RollingFuturesLtImportedPositionRecord {
     const vNetSize = toFiniteNumber(pRow.net_size ?? pRow.size, 0);
     const vSide = vNetSize < 0 ? "SELL" : "BUY";
@@ -4840,10 +4841,18 @@ function mapLivePosition(
         ?? pRow.updated_at
         ?? pRow.updatedAt
     ) || new Date().toISOString();
+    const vDeltaRowId = String(pRow.product_id ?? pRow.product_symbol ?? pRow.symbol ?? `position-${pIndex}`);
+    // Portfolio-scoped unique id. The Delta API profile ("portfolio") the
+    // position was read from is folded into the importId, so the same futures
+    // contract held in two different portfolios gets two distinct ids and the
+    // rows can never collide in storage. Left empty for callers that do not
+    // pass a profile id, which keeps the historical importId unchanged.
+    const vProfileId = String(pProfileId || "").trim();
+    const vImportId = vProfileId ? `delta:${vProfileId}:${vDeltaRowId}` : vDeltaRowId;
     return {
         userId: pUserId,
         strategyCode: pStrategyCode,
-        importId: String(pRow.product_id ?? pRow.product_symbol ?? pRow.symbol ?? `position-${pIndex}`),
+        importId: vImportId,
         contractName: String(pRow.product_symbol || pRow.symbol || "Unknown"),
         side: vSide,
         qty: Math.abs(vNetSize),
@@ -4855,7 +4864,9 @@ function mapLivePosition(
         liquidationPrice: toFiniteNumber(pRow.liquidation_price, 0),
         metadata: {
             realizedPnl: Number(toFiniteNumber(pRow.realized_pnl, 0).toFixed(4)),
-            unrealizedPnl: Number(getDeltaPositionUnrealizedValue(pRow).toFixed(4))
+            unrealizedPnl: Number(getDeltaPositionUnrealizedValue(pRow).toFixed(4)),
+            // Portfolio marker used to fetch positions by unique portfolio id.
+            ...(vProfileId ? { apiProfileId: vProfileId } : {})
         },
         openedAt: vOpenedAt,
         updatedAt: new Date().toISOString()
@@ -6686,7 +6697,7 @@ async function fetchLiveFuturePositions(
                 liquidation_price: Number(objPosition.liquidationPrice || 0),
                 realized_pnl: 0,
                 unrealized_pnl: Number(objPosition.pnl || 0)
-            }, pStrategyCode, pUserId, pIndex))
+            }, pStrategyCode, pUserId, pIndex, pStrategyCode === "option-hedged-futures" ? pProfileId : undefined))
             : [];
     }
     const objSavedByContractSide = new Map<string, RollingFuturesLtImportedPositionRecord>();
@@ -6717,7 +6728,7 @@ async function fetchLiveFuturePositions(
             return isTrackedContractForSymbol(vContract, vSymbol);
         })
         .map((objRow, pIndex) => {
-            const objLiveRow = mapLivePosition(objRow, pStrategyCode, pUserId, pIndex);
+            const objLiveRow = mapLivePosition(objRow, pStrategyCode, pUserId, pIndex, pStrategyCode === "option-hedged-futures" ? pProfileId : undefined);
             const objSavedRow = objSavedByContractSide.get(
                 `${String(objLiveRow.contractName || "").trim().toUpperCase()}::${String(objLiveRow.side || "").trim().toUpperCase()}`
             );
@@ -9667,7 +9678,7 @@ async function estimateTrackedPositionCharge(
     );
 }
 
-async function applyCalendarFutQtyRecoveryOnClose(pUserId: string, pStrategyCode: RollingFuturesLtStrategyCode, pClosePnl: number | null | undefined): Promise<void> {
+async function applyCalendarFutQtyRecoveryOnClose(pUserId: string, pStrategyCode: RollingFuturesLtStrategyCode, pClosePnl: number | null | undefined, pCloseCharge: number = 0): Promise<void> {
     if (!isCalendarSpreadPremiumTpStrategy(pStrategyCode)) { return; }
     const objProfile = await readLiveProfile(pUserId, pStrategyCode);
     const objMerged = getMergedUiState(objProfile);
@@ -9678,10 +9689,11 @@ async function applyCalendarFutQtyRecoveryOnClose(pUserId: string, pStrategyCode
     const vNextRaw = Math.floor(Number((objMerged as Record<string, unknown>).calendarSpreadFutNextQty ?? vStartQty) || vStartQty);
     const vNext = Math.max(1, Number.isFinite(vNextRaw) ? vNextRaw : vStartQty);
     const vClosePnl = Number(pClosePnl);
+    const vCloseCharge = Math.abs(Number.isFinite(Number(pCloseCharge)) ? Number(pCloseCharge) : 0);
     let vNewLoss = vLoss;
     let vNewNext = vNext;
     if (Number.isFinite(vClosePnl) && vClosePnl < 0) {
-        vNewLoss = Number((vLoss + Math.abs(vClosePnl)).toFixed(4));
+        vNewLoss = Number((vLoss + Math.abs(vClosePnl) + vCloseCharge).toFixed(4));
         vNewNext = vMulti === "martingale" ? Math.max(1, vNext * 2) : Math.max(1, vNext + vStartQty);
     } else {
         vNewLoss = 0;
@@ -11251,6 +11263,96 @@ async function buildOptionsScalperPaperFutureOpen(
     };
 }
 
+// Places a REAL futures order on Delta Exchange and returns the resulting
+// tracked position record. Used by the Option Hedged Futures hedge engine so a
+// triggered hedge actually opens on the exchange (and therefore shows up both
+// on Delta and in the page's live Futures Open Positions table). Other
+// strategies keep using the paper open path and are never routed here.
+async function openFuturePositionOnDelta(
+    pUserId: string,
+    pStrategyCode: RollingFuturesLtStrategyCode,
+    pSelectedApiProfileId: string,
+    pInput: {
+        action: "buy" | "sell";
+        symbol: "BTC" | "ETH";
+        qty: number;
+        orderType?: "market_order" | "limit_order";
+        limitPrice?: number;
+    }
+): Promise<RollingFuturesLtImportedPositionRecord> {
+    const vContractName = getContractNameForSymbol(pInput.symbol);
+    const vLotSize = getLotSizeForSymbol(pInput.symbol);
+    const vQty = Math.max(1, Math.floor(Number(pInput.qty || 1)));
+    const vOrderType = pInput.orderType === "limit_order" ? "limit_order" : "market_order";
+    const vLimitPrice = pInput.limitPrice;
+    const { client } = await getDeltaClientForAccountId(pUserId, pSelectedApiProfileId);
+    const vPlacedAtIso = new Date().toISOString();
+    const vClientOrderId = await allocateStrategyClientOrderId(pUserId, pStrategyCode, "HG");
+    const objOrderPayload: Record<string, unknown> = {
+        product_symbol: vContractName,
+        size: vQty,
+        side: pInput.action,
+        order_type: vOrderType,
+        time_in_force: "gtc",
+        post_only: false,
+        reduce_only: false,
+        ...(vClientOrderId ? { client_order_id: vClientOrderId } : {})
+    };
+    if (vOrderType === "limit_order" && Number.isFinite(vLimitPrice)) {
+        objOrderPayload.limit_price = String(vLimitPrice);
+    }
+    const objResponse = await client.apis.Orders.placeOrder({
+        order: objOrderPayload
+    });
+    const objPayload = readResponsePayload(objResponse);
+    const objOrderResult = (objPayload.result && typeof objPayload.result === "object")
+        ? objPayload.result as Record<string, unknown>
+        : objPayload;
+    // Prefer the real fill price; fall back to the live mark / limit price so
+    // the tracked row still carries a sensible entry price.
+    const objSnapshot = await getLiveMarketSnapshot(buildLiveMarketSnapshotConfig(pInput.symbol)).catch(() => null);
+    const vFillPrice = getOrderLikeAverageFillPrice(objPayload)
+        ?? (Number(objOrderResult.mark_price || 0)
+            || Number(objOrderResult.average_fill_price || 0)
+            || Number(objSnapshot?.futuresPrice || objSnapshot?.spotPrice || vLimitPrice || 0));
+    if (!(Number(vFillPrice) > 0)) {
+        throw new Error(`Futures order for ${vContractName} was placed but no fill price was returned by Delta Exchange.`);
+    }
+    const vEntryPrice = Number(vFillPrice);
+    const vEntryCharge = await estimateTrackedPositionCharge({
+        contractName: vContractName,
+        qty: vQty,
+        entryPrice: vEntryPrice,
+        markPrice: vEntryPrice
+    }, undefined, vLotSize, vOrderType);
+    return {
+        userId: pUserId,
+        strategyCode: pStrategyCode,
+        importId: crypto.randomUUID(),
+        contractName: vContractName,
+        side: pInput.action.toUpperCase(),
+        qty: vQty,
+        entryPrice: vEntryPrice,
+        markPrice: vEntryPrice,
+        charges: Number(vEntryCharge.toFixed(4)),
+        pnl: 0,
+        margin: 0,
+        liquidationPrice: 0,
+        metadata: {
+            openedReason: "manual_future_open",
+            symbol: pInput.symbol,
+            lotSize: vLotSize,
+            orderType: vOrderType,
+            liveFuture: true,
+            apiProfileId: String(pSelectedApiProfileId || "").trim(),
+            orderId: String(objOrderResult.id || objOrderResult.order_id || "").trim(),
+            ...(vLimitPrice ? { limitPrice: vLimitPrice } : {})
+        },
+        openedAt: vPlacedAtIso,
+        updatedAt: vPlacedAtIso
+    };
+}
+
 async function syncCoveredRecoveryMetricsFromClosedHistory(
     pUserId: string,
     pStrategyCode: RollingFuturesLtStrategyCode,
@@ -11296,7 +11398,12 @@ async function closeTrackedPositionOnDelta(
     pPosition: RollingFuturesLtImportedPositionRecord,
     pOrderKind: "SL" | "TP" | "CL" = "CL"
 ) : Promise<{ payload: Record<string, unknown>; placedAt: string; realizedPnl: number | null; closedRecord?: OptionsScalperPaperClosedPositionRecord; }> {
-    if (isOptionsScalperStrategy(pStrategyCode)) {
+    // Option Hedged Futures futures hedges are LIVE positions on Delta, so they
+    // must be closed with a real reduce-only order. Options on this page (and
+    // every other paper strategy) keep the existing paper close path.
+    const bPaperClose = isOptionsScalperStrategy(pStrategyCode)
+        && !(pStrategyCode === "option-hedged-futures" && isFutureContractSymbol(pPosition.contractName));
+    if (bPaperClose) {
         const objClosed = await closeOptionsScalperPaperPosition(pUserId, pStrategyCode, pPosition);
         const vClosedAtIso = objClosed.endAt;
         // Always append to paper closed positions for SL, TP and CL closes so that
@@ -12323,7 +12430,8 @@ async function closeLinkedCalendarSpreadFuturesHedge(
             vHedgePosition,
             "SL"
         );
-        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(vHedgePosition, Number(vHedgePosition.markPrice || vHedgePosition.entryPrice || 0))).catch(() => undefined);
+        const vHedgeCloseCharge = await estimateTrackedPositionCharge(vHedgePosition).catch(() => 0);
+        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(vHedgePosition, Number(vHedgePosition.markPrice || vHedgePosition.entryPrice || 0)), vHedgeCloseCharge).catch(() => undefined);
     } catch (objCloseError) {
         await logFuturesEvent(
             pUserId,
@@ -17222,7 +17330,8 @@ async function evaluateCalendarSpreadHedges(
                             objExistingHedge,
                             "CL"
                         );
-                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0))).catch(() => undefined);
+                        const vHedgeCloseCharge = await estimateTrackedPositionCharge(objExistingHedge).catch(() => 0);
+                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0)), vHedgeCloseCharge).catch(() => undefined);
                     } catch (objCloseError) {
                         await logFuturesEvent(
                             pUserId,
@@ -17277,7 +17386,8 @@ async function evaluateCalendarSpreadHedges(
                         objExistingHedge,
                         "CL"
                     );
-                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0))).catch(() => undefined);
+                        const vHedgeCloseCharge = await estimateTrackedPositionCharge(objExistingHedge).catch(() => 0);
+                        await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objHedgeCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objExistingHedge, Number(objExistingHedge.markPrice || objExistingHedge.entryPrice || 0)), vHedgeCloseCharge).catch(() => undefined);
                 } catch (objCloseError) {
                     await logFuturesEvent(
                         pUserId,
@@ -17387,16 +17497,26 @@ async function evaluateCalendarSpreadHedges(
 
         try {
             const vHedgeActionLower: "buy" | "sell" = vHedgeAction === "BUY" ? "buy" : "sell";
-            const objPaperHedge = await buildOptionsScalperPaperFutureOpen(pUserId, pStrategyCode, {
-                action: vHedgeActionLower,
-                symbol: vSymbol,
-                qty: vHedgeQty,
-                orderType: "market_order"
-            });
+            // Option Hedged Futures hedges are LIVE: place a real futures order on
+            // Delta Exchange so the hedge actually opens on the exchange and shows
+            // up in the page's live Futures Open Positions table. Every other
+            // strategy (calendar-spread, options-scalper, ...) keeps the paper path.
+            const objBaseHedgePosition = pStrategyCode === "option-hedged-futures"
+                ? await openFuturePositionOnDelta(pUserId, pStrategyCode, pSelectedApiProfileId, {
+                    action: vHedgeActionLower,
+                    symbol: vSymbol,
+                    qty: vHedgeQty
+                })
+                : (await buildOptionsScalperPaperFutureOpen(pUserId, pStrategyCode, {
+                    action: vHedgeActionLower,
+                    symbol: vSymbol,
+                    qty: vHedgeQty,
+                    orderType: "market_order"
+                })).position;
             const objHedgePosition: RollingFuturesLtImportedPositionRecord = {
-                ...objPaperHedge.position,
+                ...objBaseHedgePosition,
                 metadata: optionMetadataToRecord({
-                    ...(getTrackedOptionMetadata(objPaperHedge.position) as RollingFuturesLtOptionMetadata),
+                    ...(getTrackedOptionMetadata(objBaseHedgePosition) as RollingFuturesLtOptionMetadata),
                     rowIndex: 1,
                     reEnterEnabled: false,
                     openedReason: "calendar_hedge",
@@ -19874,7 +19994,7 @@ async function closeImportedOpenPositionInternal(req: Request, res: Response, pS
             ));
         await incrementBrokerageRecoveryTotal(vUserId, pStrategyCode, vCloseCharge, arrRemainingSaved.length);
         if (isFutureContractSymbol(String(objLivePosition.contractName || vContractName).trim())) {
-            await applyCalendarFutQtyRecoveryOnClose(vUserId, pStrategyCode, vClosePnl).catch(() => undefined);
+            await applyCalendarFutQtyRecoveryOnClose(vUserId, pStrategyCode, vClosePnl, vCloseCharge).catch(() => undefined);
         }
         await incrementRecoveredTotalPnl(vUserId, pStrategyCode, vClosePnl, arrRemainingSaved.length);
         await syncDualStrategySurvivalState(
@@ -25898,7 +26018,134 @@ export async function executeCalendarSpreadManualFuture(req: Request, res: Respo
     await executeOptionsScalperPaperManualFutureInternal(req, res, "calendar-spread");
 }
 export async function executeOptionHedgedFuturesManualFuture(req: Request, res: Response): Promise<void> {
-    await executeOptionsScalperPaperManualFutureInternal(req, res, "option-hedged-futures");
+    const vUserId = getAccountId(req);
+    const pStrategyCode: RollingFuturesLtStrategyCode = "option-hedged-futures";
+    const objProfile = await readLiveProfile(vUserId, pStrategyCode);
+    const vSelectedApiProfileId = String(objProfile.selectedApiProfileId || "").trim();
+    if (!vSelectedApiProfileId) {
+        res.status(400).json({ status: "warning", message: "Select an API profile before placing live futures orders." });
+        return;
+    }
+
+    const objCheck = await performRollingFuturesLtConnectionCheck(vUserId, pStrategyCode, vSelectedApiProfileId);
+    if (objCheck.profile.connectionStatus.state !== "connected") {
+        res.status(400).json({
+            status: "warning",
+            message: objCheck.profile.connectionStatus.message || "Delta connection is not healthy.",
+            data: objCheck.profile
+        });
+        return;
+    }
+
+    const vAction = String(req.body?.action || "").trim().toUpperCase() === "BUY" ? "buy" :
+        String(req.body?.action || "").trim().toUpperCase() === "SELL" ? "sell" : "";
+    const vSymbol = normalizeSymbolValue(req.body?.symbol || getMergedUiState(objProfile).symbol);
+    const vQty = Math.max(1, Math.floor(Number(req.body?.qty || 0)));
+    const vOrderType = String(req.body?.orderType || "market_order").trim() === "limit_order"
+        ? "limit_order"
+        : "market_order";
+    const vLimitPrice = Number(req.body?.limitPrice);
+
+    if (vAction !== "buy" && vAction !== "sell") {
+        res.status(400).json({ status: "warning", message: "Select a valid future action before placing a live futures order." });
+        return;
+    }
+    if (!(vQty > 0)) {
+        res.status(400).json({ status: "warning", message: "Enter a valid future quantity before placing a live futures order." });
+        return;
+    }
+    if (vOrderType === "limit_order" && !Number.isFinite(vLimitPrice)) {
+        res.status(400).json({ status: "warning", message: "Enter a valid limit price for a limit order." });
+        return;
+    }
+
+    const vLockKey = getManualFutureOrderLockKey(vUserId, pStrategyCode);
+    if (gManualFutureOrderLocks.has(vLockKey)) {
+        res.status(409).json({
+            status: "warning",
+            message: "A futures order is already being processed. Please wait for it to finish before placing another one."
+        });
+        return;
+    }
+
+    gManualFutureOrderLocks.add(vLockKey);
+    try {
+        const objLivePosition = await openFuturePositionOnDelta(vUserId, pStrategyCode, vSelectedApiProfileId, {
+            action: vAction,
+            symbol: vSymbol,
+            qty: vQty,
+            orderType: vOrderType,
+            limitPrice: vOrderType === "limit_order" ? vLimitPrice : undefined
+        });
+        const arrExisting = await listRollingFuturesLtImportedPositions(vUserId, pStrategyCode);
+        const arrSaved = await replaceRollingFuturesLtImportedPositions(vUserId, pStrategyCode, [
+            ...arrExisting,
+            objLivePosition
+        ]);
+        await logFuturesEvent(
+            vUserId,
+            pStrategyCode,
+            "future_opened",
+            "success",
+            "Manual Live Future Opened",
+            `${vAction.toUpperCase()} ${objLivePosition.contractName} live future opened on Delta Exchange.` ,
+            {
+                symbol: vSymbol,
+                contractName: objLivePosition.contractName,
+                qty: objLivePosition.qty,
+                entryPrice: objLivePosition.entryPrice,
+                orderType: vOrderType,
+                reason: "manual_live_future",
+                profileId: vSelectedApiProfileId
+            }
+        );
+        res.json({
+            status: "success",
+            message: `${vAction.toUpperCase()} ${objLivePosition.contractName} live future opened on Delta Exchange.`,
+            data: {
+                action: vAction,
+                symbol: vSymbol,
+                qty: objLivePosition.qty,
+                orderType: vOrderType,
+                order: {
+                    id: objLivePosition.metadata?.orderId,
+                    product_symbol: objLivePosition.contractName,
+                    size: objLivePosition.qty,
+                    side: vAction,
+                    order_type: vOrderType,
+                    average_fill_price: objLivePosition.entryPrice,
+                    status: "filled",
+                    isPaperTrade: false,
+                    isLiveFuture: true
+                },
+                contract: {
+                    contractSymbol: objLivePosition.contractName,
+                    lotSize: getLotSizeForSymbol(vSymbol),
+                    markPrice: objLivePosition.entryPrice
+                },
+                trackedOpenPositions: await buildOpenPositionsPayload(vUserId, pStrategyCode, arrSaved)
+            }
+        });
+    }
+    catch (objError) {
+        const vMessage = getErrorMessage(objError, "Unable to open the live futures position.");
+        await logFuturesEvent(
+            vUserId,
+            pStrategyCode,
+            "engine_error",
+            "warning",
+            "Live Future Order Failed",
+            vMessage,
+            {
+                contractName: getContractNameForSymbol(vSymbol),
+                reason: "live_future_open_failed"
+            }
+        );
+        res.status(400).json({ status: "warning", message: vMessage });
+    }
+    finally {
+        gManualFutureOrderLocks.delete(vLockKey);
+    }
 }
 export async function executeCalendarSpreadManualOption(req: Request, res: Response): Promise<void> {
     await executeManualOptionInternal(req, res, "calendar-spread");
@@ -26221,6 +26468,108 @@ export async function getCalendarSpreadOpenPositions(req: Request, res: Response
 }
 export async function getOptionHedgedFuturesOpenPositions(req: Request, res: Response): Promise<void> {
     await getOpenPositionsInternal(req, res, "option-hedged-futures");
+}
+
+// Dedicated live futures feed for the Option Hedged Futures page only. Futures
+// rows are read straight from Delta Exchange for the selected portfolio (API
+// profile) and every row carries a portfolio-scoped unique importId
+// (delta:<profileId>:<deltaRowId>) plus metadata.apiProfileId, so a user with
+// several portfolios sees positions unique to the selected one. This function
+// never touches Calendar Spread or any other strategy. Options positions keep
+// flowing through the existing tracked open-positions endpoints unchanged.
+export async function getOptionHedgedFuturesLiveFuturesPositions(req: Request, res: Response): Promise<void> {
+    const vUserId = getAccountId(req);
+    const vStrategyCode: RollingFuturesLtStrategyCode = "option-hedged-futures";
+    try {
+        const vProfileId = await resolveProfileId(req, vStrategyCode);
+        if (!vProfileId) {
+            res.status(400).json({
+                status: "warning",
+                message: "Select an API profile (portfolio) to load live futures positions.",
+                data: { profileId: "", positions: [], totals: { totalCharges: 0, totalPnl: 0 } }
+            });
+            return;
+        }
+        const objProfile = await readLiveProfile(vUserId, vStrategyCode);
+        const objUiState = getMergedUiState(objProfile);
+        const vSymbol = normalizeSymbolValue(req.query?.symbol || req.body?.symbol || objUiState.symbol);
+        const { client, profile } = await getDeltaClientForAccountId(vUserId, vProfileId);
+        const objPositionsApi = client.apis?.Positions as {
+            getMarginedPositions?: (pParams: Record<string, unknown>) => Promise<unknown>;
+            getPositions?: (pParams: Record<string, unknown>) => Promise<unknown>;
+        } | undefined;
+        if (typeof objPositionsApi?.getMarginedPositions !== "function" && typeof objPositionsApi?.getPositions !== "function") {
+            throw new Error("Delta positions API is not available in the installed client.");
+        }
+        const objResponse = typeof objPositionsApi?.getMarginedPositions === "function"
+            ? await objPositionsApi.getMarginedPositions({})
+            : await objPositionsApi.getPositions!({ underlying_asset_symbol: vSymbol });
+        const objPayload = readResponsePayload(objResponse);
+        const arrRows = Array.isArray(objPayload.result) ? objPayload.result as DeltaPositionRow[] : [];
+        // Map live Delta rows to tracked position records with the portfolio-
+        // scoped unique importId, then merge with rows already saved for this
+        // user+strategy so existing importIds, openedAt and hedge metadata
+        // survive the refresh.
+        const arrLiveFutures = arrRows
+            .filter((objRow) => {
+                const vContract = String(objRow.product_symbol || objRow.symbol || "").trim().toUpperCase();
+                return isFutureContractSymbol(vContract) && vContract.startsWith(vSymbol);
+            })
+            .map((objRow, pIndex) => mapLivePosition(objRow, vStrategyCode, vUserId, pIndex, vProfileId))
+            .filter((objRow) => objRow.qty > 0);
+        const arrSaved = await listRollingFuturesLtImportedPositions(vUserId, vStrategyCode);
+        const objSavedByContractSide = new Map<string, RollingFuturesLtImportedPositionRecord>();
+        arrSaved.forEach((objRow) => {
+            objSavedByContractSide.set(
+                `${String(objRow.contractName || "").trim().toUpperCase()}::${String(objRow.side || "").trim().toUpperCase()}`,
+                objRow
+            );
+        });
+        const arrMergedFutures = arrLiveFutures.map((objLiveRow) => {
+            const objSavedRow = objSavedByContractSide.get(
+                `${String(objLiveRow.contractName || "").trim().toUpperCase()}::${String(objLiveRow.side || "").trim().toUpperCase()}`
+            );
+            if (!objSavedRow) {
+                return objLiveRow;
+            }
+            return {
+                ...objLiveRow,
+                importId: String(objSavedRow.importId || objLiveRow.importId).trim() || objLiveRow.importId,
+                openedAt: String(objSavedRow.openedAt || objLiveRow.openedAt).trim() || objLiveRow.openedAt,
+                metadata: objSavedRow.metadata && typeof objSavedRow.metadata === "object"
+                    ? objSavedRow.metadata
+                    : objLiveRow.metadata
+            } satisfies RollingFuturesLtImportedPositionRecord;
+        });
+        // Persist the refreshed live futures rows. Options rows (and any other
+        // non-futures rows) are always preserved untouched so the Options table
+        // and its tracked behaviour are never affected. Futures rows that are no
+        // longer live on Delta are dropped so stale futures cannot accumulate.
+        const arrSavedNonFutures = arrSaved.filter((objRow) => !isFutureContractSymbol(objRow.contractName));
+        await replaceRollingFuturesLtImportedPositions(vUserId, vStrategyCode, [...arrSavedNonFutures, ...arrMergedFutures]);
+        const arrFutures = arrMergedFutures
+            .slice()
+            .sort((objA, objB) => String(objB.openedAt || objB.updatedAt || "").localeCompare(String(objA.openedAt || objA.updatedAt || "")));
+        const vTotalCharges = Number(arrFutures.reduce((pSum, objRow) => pSum + Number(objRow.charges || 0), 0).toFixed(4));
+        const vTotalPnl = Number(arrFutures.reduce((pSum, objRow) => pSum + Number(objRow.pnl || 0), 0).toFixed(4));
+        res.json({
+            status: "success",
+            data: {
+                profileId: vProfileId,
+                profileName: String(profile?.referenceName || ""),
+                symbol: vSymbol,
+                positions: arrFutures,
+                totals: { totalCharges: vTotalCharges, totalPnl: vTotalPnl }
+            }
+        });
+    }
+    catch (objError) {
+        res.status(500).json({
+            status: "danger",
+            message: getErrorMessage(objError, "Unable to load live futures positions from Delta Exchange."),
+            data: { profileId: "", positions: [], totals: { totalCharges: 0, totalPnl: 0 } }
+        });
+    }
 }
 export async function getCalendarSpreadMarketDataStatus(req: Request, res: Response): Promise<void> {
     const objStatus = getDeltaMarketDataRateLimitStatus();

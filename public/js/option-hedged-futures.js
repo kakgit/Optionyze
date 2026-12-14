@@ -3205,6 +3205,7 @@
 
     function applyConnectionStatus(connectionStatus) {
         const objStatus = connectionStatus || {};
+        const vPreviousConnectionState = connectionState;
         connectionState = String(objStatus.state || "not_selected").trim();
         if (ids.connectionStateValue) {
             ids.connectionStateValue.textContent = connectionState.replaceAll("_", " ").toUpperCase();
@@ -3220,6 +3221,12 @@
             : (connectionState === "not_selected" || connectionState === "checking" ? "warning" : "danger");
         setStatus(ids.connectionStatus, objStatus.message || "", tone);
         setButtonsEnabled();
+        // When the Delta portfolio connection becomes healthy, pull the live
+        // futures positions for it. The in-flight guard inside
+        // loadLiveFuturesPositions keeps repeated status refreshes cheap.
+        if (connectionState === "connected" && vPreviousConnectionState !== "connected") {
+            void loadLiveFuturesPositions().catch(function () { return undefined; });
+        }
     }
 
     function applyRuntimeStatus(runtime) {
@@ -5492,10 +5499,11 @@
                     - new Date(String(left?.openedAt || left?.updatedAt || "")).getTime();
             })
             : [];
-        // Option Hedged Futures page: main table shows options only; futures render in
-        // the dedicated Futures Open Positions section below.
+        // Option Hedged Futures page: main table shows options only. The futures
+        // table is fed exclusively by loadLiveFuturesPositions() (live Delta
+        // positions for the selected portfolio), so tracked futures rows from
+        // this payload must not overwrite it.
         const arrRows = arrAllRows.filter(function (row) { return !isCalendarSpreadFutureRow(row); });
-        renderCalendarSpreadFuturesPositions(arrAllRows);
         syncFuturesQtyRecoveryFromPayload(objPayload);
         // Compute options-only totals (futures are rendered separately with their own totals).
         const objTotals = buildFallbackOpenPositionSourceTotals(arrRows);
@@ -5963,6 +5971,42 @@
         const objOpenPositions = extractOpenPositionsPayload(objResult?.data);
         scheduleOpenPositionsRender(objOpenPositions);
         return objOpenPositions.positions;
+    }
+
+    // Live futures positions for the selected Delta portfolio (API profile).
+    // Futures-only: options keep using the tracked open-positions stream. Each
+    // row carries a portfolio-scoped unique importId so positions stay unique
+    // per portfolio across Open and Closed positions.
+    let liveFuturesInFlight = false;
+    async function loadLiveFuturesPositions() {
+        if (!ids.futuresPositionsBody) {
+            return [];
+        }
+        if (!canUseLiveActions() || !selectedApiProfileId) {
+            renderCalendarSpreadFuturesPositions([]);
+            return [];
+        }
+        if (liveFuturesInFlight) {
+            return [];
+        }
+        liveFuturesInFlight = true;
+        try {
+            const query = new URLSearchParams();
+            query.set("symbol", String(ids.symbol?.value || "BTC").trim().toUpperCase());
+            query.set("profileId", String(selectedApiProfileId || "").trim());
+            const objResult = await getJson(`${endpointBase}/futures-live-positions?${query.toString()}`);
+            const arrFutures = Array.isArray(objResult?.data?.positions) ? objResult.data.positions : [];
+            renderCalendarSpreadFuturesPositions(arrFutures);
+            return arrFutures;
+        }
+        catch (objError) {
+            renderCalendarSpreadFuturesPositions([]);
+            setStatus(ids.pageStatus, objError instanceof Error ? objError.message : "Unable to load live futures positions.", "danger");
+            return [];
+        }
+        finally {
+            liveFuturesInFlight = false;
+        }
     }
 
     async function saveImportedPositions(positions) {
@@ -6768,7 +6812,8 @@
                 loadProfile().catch(function () { return undefined; }),
                 loadConnectionStatus(),
                 loadRuntimeStatus(),
-                loadSavedOpenPositions().catch(function () { return undefined; })
+                loadSavedOpenPositions().catch(function () { return undefined; }),
+                loadLiveFuturesPositions().catch(function () { return undefined; })
             ]).then(function () {
                 if (!autoTraderEnabled) {
                     return;
@@ -6809,6 +6854,7 @@
     connectCalendarSpreadOpenPositionsSocket();
     startOpenPositionsStalenessMonitor();
     applyCalendarSpreadAlertDeepLink();
+    void loadLiveFuturesPositions().catch(function () { return undefined; });
 
     ids.symbol?.addEventListener("change", function () {
         captureRenkoBaseValueForCurrentSymbol();
@@ -6822,7 +6868,8 @@
         connectCalendarSpreadOpenPositionsSocket();
         const refreshTasks = [
             loadAccountSummary().catch(function () { return undefined; }),
-            loadClosedPositions().catch(function () { return undefined; })
+            loadClosedPositions().catch(function () { return undefined; }),
+            loadLiveFuturesPositions().catch(function () { return undefined; })
         ];
         if (isDemoVariant && ids.indicatorCard) {
             refreshTasks.unshift(loadOptionsDemoIndicator().catch(function () { return undefined; }));
@@ -7306,7 +7353,8 @@ ids.closedAltFromDate?.addEventListener("change", function () {
             return Promise.all([
                 loadAccountSummary().catch(function () { return undefined; }),
                 loadClosedPositions().catch(function () { return undefined; }),
-                loadSavedOpenPositions().catch(function () { return undefined; })
+                loadSavedOpenPositions().catch(function () { return undefined; }),
+                loadLiveFuturesPositions().catch(function () { return undefined; })
             ]);
         }).catch(function (error) {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to load live account data.", "danger");
@@ -7492,8 +7540,11 @@ ids.closedAltFromDate?.addEventListener("change", function () {
     });
     ids.futuresRefreshButton?.addEventListener("click", function () {
         reconnectCalendarSpreadOpenPositionsSocket();
-        void reconcileOpenPositions().then(function (objResult) {
-            setStatus(ids.pageStatus, objResult?.message || "Futures open positions reconciled with live prices.", "success");
+        void Promise.all([
+            loadLiveFuturesPositions().catch(function () { return undefined; }),
+            reconcileOpenPositions().catch(function () { return undefined; })
+        ]).then(function () {
+            setStatus(ids.pageStatus, "Live futures positions refreshed from Delta Exchange.", "success");
             return Promise.all([loadAccountSummary(), loadEvents()]);
         }).catch(function (error) {
             setStatus(ids.pageStatus, error instanceof Error ? error.message : "Unable to refresh futures open positions.", "danger");
