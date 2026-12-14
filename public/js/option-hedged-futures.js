@@ -4167,7 +4167,8 @@
             calendarSpreadHedgeQtyDelta: getCheckboxValue(ids.hedgeQtyDelta, false),
             calendarSpreadHedgeLossRecoveryPct: getInputValue(ids.hedgeLossRecoveryPct, "50"),
             calendarSpreadHedgeCloseFutureOnSl: getCheckboxValue(ids.hedgeCloseFutureOnSl, false),
-            calendarSpreadHedgeCloseFutureOnTp: getCheckboxValue(ids.hedgeCloseFutureOnTp, false),            futuresLadderStepPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderStepPoints, 200, 1),
+            calendarSpreadHedgeCloseFutureOnTp: getCheckboxValue(ids.hedgeCloseFutureOnTp, false),
+            futuresLadderStepPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderStepPoints, 200, 1),
             futuresLadderGridOffsetPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderGridOffsetPoints, 50, 0),
             futuresLadderOrderOffsetPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderOrderOffsetPoints, 100, 0),
             futuresLadderCancelOffsetPoints: normalizeFuturesScalperLadderInput(ids.futuresLadderCancelOffsetPoints, 50, 1),
@@ -4305,7 +4306,8 @@
             setInputValue(ids.hedgeEntryPct, objUiState.calendarSpreadHedgeEntryPct ?? "20");
             setCheckboxValue(ids.hedgeQtyDelta, Boolean(objUiState.calendarSpreadHedgeQtyDelta));
             setCheckboxValue(ids.hedgeCloseFutureOnSl, Boolean(objUiState.calendarSpreadHedgeCloseFutureOnSl));
-            setCheckboxValue(ids.hedgeCloseFutureOnTp, Boolean(objUiState.calendarSpreadHedgeCloseFutureOnTp));            setInputValue(ids.hedgeLossRecoveryPct, objUiState.calendarSpreadHedgeLossRecoveryPct ?? "50");
+            setCheckboxValue(ids.hedgeCloseFutureOnTp, Boolean(objUiState.calendarSpreadHedgeCloseFutureOnTp));
+            setInputValue(ids.hedgeLossRecoveryPct, objUiState.calendarSpreadHedgeLossRecoveryPct ?? "50");
             if (isFuturesScalperPage) {
                 setInputValue(ids.futuresLadderStepPoints, normalizeFuturesScalperLadderValue(objUiState.futuresLadderStepPoints, 200, 1));
                 setInputValue(ids.futuresLadderGridOffsetPoints, normalizeFuturesScalperLadderValue(objUiState.futuresLadderGridOffsetPoints, 50, 0));
@@ -6967,7 +6969,8 @@
         ids.hedgeQtyDelta,
         ids.hedgeLossRecoveryPct,
         ids.hedgeCloseFutureOnSl,
-        ids.hedgeCloseFutureOnTp,        ids.futuresLadderStepPoints,
+        ids.hedgeCloseFutureOnTp,
+        ids.futuresLadderStepPoints,
         ids.futuresLadderGridOffsetPoints,
         ids.futuresLadderOrderOffsetPoints,
         ids.futuresLadderCancelOffsetPoints,
