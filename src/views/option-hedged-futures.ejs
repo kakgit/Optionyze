@@ -460,11 +460,13 @@
                         <input type="number" min="0" step="1" id="txtCalendarSpreadLoss2Recover" value="0" />
                     </div>
                     <div class="rolling-demo-field option-hedged-futures-exit-on-profit">
-                        <label class="rolling-futures-help-check compact" for="chkCalendarSpreadFutExitOnProfit">
-                            <input type="checkbox" id="chkCalendarSpreadFutExitOnProfit" />
-                            On Profit of X Exit Fut
-                        </label>
-                        <input type="number" min="0" max="100" step="1" id="txtCalendarSpreadFutExitOnProfitPct" value="2" style="width: 60px;" />
+                        <div class="rolling-demo-field-title">On Profit of X Exit Fut</div>
+                        <div class="rolling-demo-field-controls">
+                            <label class="rolling-futures-help-check compact" for="chkCalendarSpreadFutExitOnProfit">
+                                <input type="checkbox" id="chkCalendarSpreadFutExitOnProfit" />
+                            </label>
+                            <input type="number" min="0" max="100" step="1" id="txtCalendarSpreadFutExitOnProfitPct" value="2" style="width: 60px;" />
+                        </div>
                     </div>
                     <div class="rolling-demo-field option-hedged-futures-nextqty">
                         <label for="txtCalendarSpreadNextQty">Next Qty</label>

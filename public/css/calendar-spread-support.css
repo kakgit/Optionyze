@@ -418,6 +418,18 @@
     grid-column:1;
 }
 
+.rolling-demo-field-title {
+    color:var(--app-muted);
+    font-size:.82rem;
+    margin-bottom:6px;
+}
+
+.rolling-demo-field-controls {
+    display:flex;
+    gap:8px;
+    align-items:center;
+}
+
 .rolling-demo-metric {
     padding:14px;
     border-radius:16px;
