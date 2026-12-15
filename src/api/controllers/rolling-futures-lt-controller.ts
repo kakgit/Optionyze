@@ -2935,6 +2935,8 @@ function getDefaultManualTraderUiState(
         calendarSpreadFutQtyMultiType: "step",
         calendarSpreadFutLoss2Recover: "0",
         calendarSpreadFutNextQty: "1",
+        calendarSpreadFutExitOnProfit: false,
+        calendarSpreadFutExitOnProfitPct: "2",
         // Calendar Spread Hedge controls (calendar-spread page only, persisted like other controls).
         calendarSpreadHedgeType: "futures",
         calendarSpreadHedgeSide: "opp",
@@ -5857,6 +5859,8 @@ function getMergedUiState(pProfile: RollingFuturesLtProfileRecord): Record<strin
         calendarSpreadFutQtyMultiType: normalizeFuturesQtyMultiTypeValue((objUiState as Record<string, unknown>).calendarSpreadFutQtyMultiType ?? (objDefaults as Record<string, unknown>).calendarSpreadFutQtyMultiType),
         calendarSpreadFutLoss2Recover: String(Math.max(0, Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? (objDefaults as Record<string, unknown>).calendarSpreadFutLoss2Recover) || 0)),
         calendarSpreadFutNextQty: normalizeQtyLikeValue((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? (objUiState as Record<string, unknown>).calendarSpreadFutQty, (objDefaults as Record<string, unknown>).calendarSpreadFutNextQty ?? "1"),
+        calendarSpreadFutExitOnProfit: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfit, Boolean((objDefaults as Record<string, unknown>).calendarSpreadFutExitOnProfit)),
+        calendarSpreadFutExitOnProfitPct: String(Math.max(0, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfitPct ?? (objDefaults as Record<string, unknown>).calendarSpreadFutExitOnProfitPct) || 0))),
         calendarSpreadHedgeType: normalizeCalendarSpreadHedgeTypeValue((objUiState as Record<string, unknown>).calendarSpreadHedgeType ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeType),
         calendarSpreadHedgeSide: normalizeCalendarSpreadHedgeSideValue((objUiState as Record<string, unknown>).calendarSpreadHedgeSide ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeSide),
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
@@ -6324,6 +6328,8 @@ function normalizeProfileSaveInput(
         calendarSpreadFutQtyMultiType: normalizeFuturesQtyMultiTypeValue((objUiState as Record<string, unknown>).calendarSpreadFutQtyMultiType ?? (objDefaults as Record<string, unknown>).calendarSpreadFutQtyMultiType),
         calendarSpreadFutLoss2Recover: String(Math.max(0, Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? (objDefaults as Record<string, unknown>).calendarSpreadFutLoss2Recover) || 0)),
         calendarSpreadFutNextQty: normalizeQtyLikeValue((objUiState as Record<string, unknown>).calendarSpreadFutNextQty ?? (objUiState as Record<string, unknown>).calendarSpreadFutQty, (objDefaults as Record<string, unknown>).calendarSpreadFutNextQty ?? "1"),
+        calendarSpreadFutExitOnProfit: normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfit, Boolean((objDefaults as Record<string, unknown>).calendarSpreadFutExitOnProfit)),
+        calendarSpreadFutExitOnProfitPct: String(Math.max(0, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfitPct ?? (objDefaults as Record<string, unknown>).calendarSpreadFutExitOnProfitPct) || 0))),
         calendarSpreadHedgeType: normalizeCalendarSpreadHedgeTypeValue((objUiState as Record<string, unknown>).calendarSpreadHedgeType ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeType),
         calendarSpreadHedgeSide: normalizeCalendarSpreadHedgeSideValue((objUiState as Record<string, unknown>).calendarSpreadHedgeSide ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeSide),
         calendarSpreadHedgeEntryPct: String(normalizeCalendarSpreadSlPctValue((objUiState as Record<string, unknown>).calendarSpreadHedgeEntryPct ?? (objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct) ?? Number((objDefaults as Record<string, unknown>).calendarSpreadHedgeEntryPct)),
@@ -17320,6 +17326,77 @@ async function evaluateCalendarSpreadHedges(
         const objMeta = getTrackedOptionMetadata(objRow);
         if (String(objMeta.openedReason || "").trim() !== "calendar_hedge") continue;
         if (objMeta.hedgeImportId) mapHedgeByOption.set(String(objMeta.hedgeImportId), objRow);
+    }
+
+    // "On Profit of X Exit Fut": if enabled and Loss 2 Recover > 0, close any
+    // futures hedge whose profit reaches X% of entry price, then reset Loss 2 Recover.
+    const bExitOnProfit = normalizeBooleanValue((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfit, false);
+    const vExitOnProfitPct = Math.max(0, Math.floor(Number((objUiState as Record<string, unknown>).calendarSpreadFutExitOnProfitPct ?? 2) || 0));
+    const vLoss2RecoverRaw = Number((objUiState as Record<string, unknown>).calendarSpreadFutLoss2Recover ?? 0);
+    const vLoss2Recover = Number.isFinite(vLoss2RecoverRaw) && vLoss2RecoverRaw > 0 ? vLoss2RecoverRaw : 0;
+    if (bExitOnProfit && vExitOnProfitPct > 0 && vLoss2Recover > 0) {
+        for (const objFutRow of arrNext) {
+            if (!isFutureContractSymbol(objFutRow.contractName)) continue;
+            const objFutMeta = getTrackedOptionMetadata(objFutRow);
+            if (String(objFutMeta.openedReason || "").trim() !== "calendar_hedge") continue;
+            const vFutEntry = Number(objFutRow.entryPrice || 0);
+            const vFutMark = Number(objFutRow.markPrice || objFutRow.entryPrice || 0);
+            if (!(vFutEntry > 0)) continue;
+            const vFutSide = String(objFutRow.side || "").trim().toUpperCase();
+            const vFutProfitPct = vFutSide === "BUY"
+                ? ((vFutMark - vFutEntry) / vFutEntry) * 100
+                : ((vFutEntry - vFutMark) / vFutEntry) * 100;
+            if (vFutProfitPct >= vExitOnProfitPct) {
+                try {
+                    const objFutCloseResult = await closeTrackedPositionOnDelta(
+                        pUserId,
+                        pStrategyCode,
+                        pSelectedApiProfileId,
+                        objFutRow,
+                        "TP"
+                    );
+                    const vFutCloseCharge = await estimateTrackedPositionCharge(objFutRow).catch(() => 0);
+                    await applyCalendarFutQtyRecoveryOnClose(pUserId, pStrategyCode, objFutCloseResult.realizedPnl ?? estimateTrackedPositionPnl(objFutRow, vFutMark), vFutCloseCharge).catch(() => undefined);
+                    arrNext = arrNext.filter((objRow) => objRow.importId !== objFutRow.importId);
+                    bChanged = true;
+                    // Clear hedge link on the linked option
+                    const vLinkedOptImportId = String(objFutMeta.hedgeImportId || "").trim();
+                    if (vLinkedOptImportId) {
+                        const objOptIdx = arrNext.findIndex((objRow) => String(objRow.importId) === vLinkedOptImportId);
+                        if (objOptIdx >= 0) {
+                            const objOptMeta = getTrackedOptionMetadata(arrNext[objOptIdx]);
+                            arrNext[objOptIdx] = {
+                                ...arrNext[objOptIdx],
+                                metadata: optionMetadataToRecord({
+                                    ...objOptMeta,
+                                    hedgeImportId: undefined,
+                                    hedgeContractName: undefined
+                                })
+                            };
+                        }
+                    }
+                    await logFuturesEvent(
+                        pUserId,
+                        pStrategyCode,
+                        "future_closed",
+                        "info",
+                        `${vHedgeStrategyLabel} Futures Hedge Closed on Profit Target`,
+                        `Closed futures hedge ${objFutRow.contractName} (${vFutSide} @ ${vFutEntry.toFixed(2)}, mark ${vFutMark.toFixed(2)}, profit ${vFutProfitPct.toFixed(2)}%) after reaching the ${vExitOnProfitPct}% profit exit target. Loss 2 Recover reset to 0.`,
+                        { contractName: objFutRow.contractName, qty: objFutRow.qty, entryPrice: vFutEntry, markPrice: vFutMark, profitPct: Number(vFutProfitPct.toFixed(2)), exitThresholdPct: vExitOnProfitPct, reason: "calendar_hedge_profit_exit" }
+                    );
+                } catch (objFutCloseError) {
+                    await logFuturesEvent(
+                        pUserId,
+                        pStrategyCode,
+                        "manual_action",
+                        "warning",
+                        `${vHedgeStrategyLabel} Futures Hedge Profit Exit Failed`,
+                        `Failed to close futures hedge ${objFutRow.contractName} on profit target: ${getErrorMessage(objFutCloseError, "")}`,
+                        { contractName: objFutRow.contractName, reason: "calendar_hedge_profit_exit_error" }
+                    );
+                }
+            }
+        }
     }
 
     for (const objPosition of arrNext) {
