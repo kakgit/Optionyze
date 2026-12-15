@@ -17340,9 +17340,13 @@ async function evaluateCalendarSpreadHedges(
             const objFutMeta = getTrackedOptionMetadata(objFutRow);
             if (String(objFutMeta.openedReason || "").trim() !== "calendar_hedge") continue;
             const vFutEntry = Number(objFutRow.entryPrice || 0);
-            const vFutMark = Number(objFutRow.markPrice || objFutRow.entryPrice || 0);
             if (!(vFutEntry > 0)) continue;
             const vFutSide = String(objFutRow.side || "").trim().toUpperCase();
+            // Refresh live mark price so the profit-exit check uses current
+            // market data rather than a potentially stale stored mark price.
+            const objFutLiveTicker = await getLiveOptionTicker(String(objFutRow.contractName || "").trim()).catch(() => null);
+            const vFutLivePrice = Number(objFutLiveTicker?.markPrice || 0);
+            const vFutMark = vFutLivePrice > 0 ? vFutLivePrice : Number(objFutRow.markPrice || objFutRow.entryPrice || 0);
             const vFutProfitPct = vFutSide === "BUY"
                 ? ((vFutMark - vFutEntry) / vFutEntry) * 100
                 : ((vFutEntry - vFutMark) / vFutEntry) * 100;
