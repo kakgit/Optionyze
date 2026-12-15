@@ -880,6 +880,30 @@
                 </div>
             </div>
 
+            <!-- Closed Position Edit Modal -->
+            <div id="rollingDualFuturesClosedEditOverlay" class="rolling-live-overlay" aria-hidden="true"></div>
+            <div id="rollingDualFuturesClosedEditModal" class="rolling-live-modal" role="dialog" aria-modal="true" aria-hidden="true">
+                <div class="rolling-live-modal-head">
+                    <h3 class="rolling-live-modal-title" id="rollingDualFuturesClosedEditSymbol">Update Qty</h3>
+                    <button class="rolling-demo-icon-btn warn" type="button" id="btnRollingDualFuturesCloseClosedEditModal" title="Close" aria-label="Close">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M18 6 6 18" />
+                            <path d="m6 6 12 12" />
+                        </svg>
+                    </button>
+                </div>
+                <div class="rolling-live-modal-body" style="padding:0 20px 16px 20px;">
+                    <div id="rollingDualFuturesClosedEditStatus" class="rolling-demo-notice" style="margin-bottom:12px;"></div>
+                    <div class="rolling-demo-field">
+                        <label for="txtRollingDualFuturesClosedEditQty">Quantity</label>
+                        <input type="number" min="1" step="1" id="txtRollingDualFuturesClosedEditQty" />
+                    </div>
+                </div>
+                <div class="rolling-live-modal-actions">
+                    <button class="rolling-demo-btn" type="button" id="btnRollingDualFuturesSaveClosedEdit">Save Qty</button>
+                </div>
+            </div>
+
             <!-- Removed: Temp Closed Positions section (option-hedged-futures cleanup). -->
             <% if (!bIsPaperDemoPage && !bIsCoveredLivePage) { %>
             <div class="app-panel rolling-demo-card rolling-futures-hidden rolling-futures-indicator-card" id="cardRollingFuturesDeltaDirec">

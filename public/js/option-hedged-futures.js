@@ -6370,6 +6370,11 @@
                     <td>${renderPnlValue(row.pnl, false)}</td>
                     <td>
                         <div class="rolling-demo-table-actions">
+                            <button class="rolling-demo-icon-btn primary rolling-live-edit-closed-position" type="button" data-close-id="${escapeHtml(closeId)}" title="Edit this closed position quantity" aria-label="Edit this closed position quantity">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z" />
+                                </svg>
+                            </button>
                             <button class="rolling-demo-icon-btn warn rolling-live-delete-closed-position" type="button" data-close-id="${escapeHtml(closeId)}" title="Delete this closed position permanently" aria-label="Delete this closed position permanently">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M18 6 6 18" />
@@ -8549,6 +8554,19 @@ ids.closedAltPositionsBody?.addEventListener("click", function (event) {
     });
     ids.optionsClosedPositionsBody?.addEventListener("click", function (event) {
         const target = event.target instanceof Element ? event.target : null;
+        const editButton = target ? target.closest(".rolling-live-edit-closed-position") : null;
+        if (editButton instanceof HTMLButtonElement) {
+            const closeId = String(editButton.dataset.closeId || "").trim();
+            const row = optionsClosedPositions.find(function (item) {
+                return String(item?.closeId || item?.rowId || "").trim() === closeId;
+            });
+            if (!row) {
+                setStatus(ids.pageStatus, "Unable to find the selected closed position.", "danger");
+                return;
+            }
+            openClosedEditModal(row);
+            return;
+        }
         const deleteButton = target ? target.closest(".rolling-live-delete-closed-position") : null;
         if (!(deleteButton instanceof HTMLButtonElement)) {
             return;
