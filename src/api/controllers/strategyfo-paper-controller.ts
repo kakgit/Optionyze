@@ -1,4 +1,6 @@
 import type { Request, Response } from "express";
+import { getFvgDemoPageState } from "./fvg-demo-controller";
+import { FVG_TIMEFRAME_OPTIONS } from "../../services/fvg-detector";
 
 const gRollingFuturesTelegramEventTypes = [
     "engine_started",
@@ -72,5 +74,58 @@ export function renderOptionHedgedFuturesPage(req: Request, res: Response): void
         pageVariant: "demo",
         currentAccount: req.authAccount,
         defaultUserId: req.authAccount?.accountId || "demo-paper"
+    });
+}
+
+export async function renderFvgDemoPage(req: Request, res: Response): Promise<void> {
+    try {
+        const objFvgState = await getFvgDemoPageState(req);
+        res.render("fvg-demo", {
+            pageTitle: "FVG Demo | Optionyze",
+            pageVariant: "demo",
+            currentAccount: req.authAccount,
+            defaultUserId: req.authAccount?.accountId || "demo-paper",
+            fvgAutoTraderEnabled: objFvgState.autoTraderEnabled,
+            fvgTimeframe: objFvgState.timeframe,
+            fvgTimeframeOptions: FVG_TIMEFRAME_OPTIONS,
+            fvgPayload: objFvgState.payload
+        });
+    }
+    catch (_objError) {
+        res.render("fvg-demo", {
+            pageTitle: "FVG Demo | Optionyze",
+            pageVariant: "demo",
+            currentAccount: req.authAccount,
+            defaultUserId: req.authAccount?.accountId || "demo-paper",
+            fvgAutoTraderEnabled: false,
+            fvgTimeframe: "5m",
+            fvgTimeframeOptions: FVG_TIMEFRAME_OPTIONS,
+            fvgPayload: {
+                symbol: "BTCUSD",
+                timeframe: "5m",
+                timeframeLabel: "5M",
+                autoTraderEnabled: false,
+                bullish: null,
+                bearish: null,
+                swingHigh: null,
+                swingLow: null,
+                messages: [
+                    "Auto Trader OFF — FVG calculation paused.",
+                    "No Bullish FVG found in the last 20 completed 5M candles.",
+                    "No Bearish FVG found in the last 20 completed 5M candles.",
+                    "No confirmed Swing High in the last 20 completed 5M candles.",
+                    "No confirmed Swing Low in the last 20 completed 5M candles."
+                ],
+                statusText: "Paused — Auto Trader OFF",
+                scannedAt: 0
+            }
+        });
+    }
+}
+
+export function renderArbitragePage(req: Request, res: Response): void {
+    res.render("arbitrage", {
+        pageTitle: "Arbitrage | Optionyze",
+        currentAccount: req.authAccount
     });
 }

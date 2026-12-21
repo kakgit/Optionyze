@@ -190,7 +190,8 @@ const gStrategyNames: Record<RollingFuturesLtStrategyCode, string> = {
     "options-scalper": "Options Demo",
     "straddle-demo": "Straddle Demo",
     "calendar-spread": "Calendar Spread",
-    "option-hedged-futures": "Option Hedged Futures"
+    "option-hedged-futures": "Option Hedged Futures",
+    "fvg-demo": "FVG Demo"
 };
 const gFutureLimitRetryDelayMs = 5000;
 const gFutureLimitRetryCount = 5;

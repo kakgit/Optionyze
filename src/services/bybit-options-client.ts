@@ -17,6 +17,22 @@ export interface BybitOptionChainRow {
     lastPrice: number | null;
 }
 
+export interface BybitOptionInstrument {
+    symbol: string;
+    side: "CE" | "PE";
+    strike: number;
+    deliveryTime: number;
+    expiryLabel: string;
+    quoteCoin: string;
+}
+
+export interface BybitOptionQuote {
+    symbol: string;
+    bid: number | null;
+    ask: number | null;
+    markPrice: number | null;
+}
+
 interface BybitInstrumentRow {
     symbol?: string;
     baseCoin?: string;
@@ -128,7 +144,7 @@ async function fetchBybitPagedRows<T>(
  * Returns null when the symbol does not follow the expected layout.
  */
 export function parseBybitOptionSymbol(pSymbol: string): BybitParsedSymbol | null {
-    const vMatch = /^([A-Z0-9]{2,12})-(\d{2}[A-Z]{3}\d{2})-(\d+(?:\.\d+)?)-([CP])-([A-Z0-9]{3,8})$/.exec(
+    const vMatch = /^([A-Z0-9]{2,12})-(\d{1,2}[A-Z]{3}\d{2})-(\d+(?:\.\d+)?)-([CP])-([A-Z0-9]{3,8})$/.exec(
         String(pSymbol || "").trim().toUpperCase()
     );
     if (!vMatch) {
@@ -136,9 +152,13 @@ export function parseBybitOptionSymbol(pSymbol: string): BybitParsedSymbol | nul
     }
     const arrMonths = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     const vExpiryCode = vMatch[2];
-    const vDay = Number(vExpiryCode.slice(0, 2));
-    const vMonthIndex = arrMonths.indexOf(vExpiryCode.slice(2, 5));
-    const vYear = 2000 + Number(vExpiryCode.slice(5));
+    const objExpiryMatch = /^(\d{1,2})([A-Z]{3})(\d{2})$/.exec(vExpiryCode);
+    if (!objExpiryMatch) {
+        return null;
+    }
+    const vDay = Number(objExpiryMatch[1]);
+    const vMonthIndex = arrMonths.indexOf(objExpiryMatch[2]);
+    const vYear = 2000 + Number(objExpiryMatch[3]);
     const vSideLetter = vMatch[4];
     if (!(vDay >= 1 && vDay <= 31) || vMonthIndex < 0 || !vYear || !(vSideLetter === "C" || vSideLetter === "P")) {
         return null;
@@ -178,11 +198,23 @@ export function formatBybitOptionsExpiryLabel(pDeliveryTimeMs: number): string {
     return `${vDay}-${vMonth}-${vYear}`;
 }
 
-async function listBybitTradingInstruments(): Promise<BybitInstrumentRow[]> {
+const gInstrumentCache = new Map<string, { expiresAtMs: number; rows: BybitInstrumentRow[] }>();
+
+async function listBybitTradingInstruments(pBaseCoin = ""): Promise<BybitInstrumentRow[]> {
+    const vBaseCoin = String(pBaseCoin || "").trim().toUpperCase();
+    const vCacheKey = vBaseCoin || "ALL";
+    const vNow = Date.now();
+    const objCached = gInstrumentCache.get(vCacheKey);
+    if (objCached && objCached.expiresAtMs > vNow) {
+        return objCached.rows;
+    }
     const arrRows = await fetchBybitPagedRows<BybitInstrumentRow>(
         "/instruments-info",
         (pCursor) => {
-            const objParams = new URLSearchParams({ category: "option" });
+            const objParams = new URLSearchParams({ category: "option", limit: "1000" });
+            if (vBaseCoin) {
+                objParams.set("baseCoin", vBaseCoin);
+            }
             if (pCursor) {
                 objParams.set("cursor", pCursor);
             }
@@ -190,24 +222,30 @@ async function listBybitTradingInstruments(): Promise<BybitInstrumentRow[]> {
         },
         (pResult) => pResult.list
     );
-    return arrRows.filter((objRow) => String(objRow.status || "").trim().toLowerCase() === "trading");
+    const arrTrading = arrRows.filter((objRow) => String(objRow.status || "").trim().toLowerCase() === "trading");
+    gInstrumentCache.set(vCacheKey, { expiresAtMs: vNow + 60_000, rows: arrTrading });
+    return arrTrading;
 }
 
 export async function listBybitOptionsBasePairs(): Promise<BybitOptionsBasePair[]> {
-    const arrInstruments = await listBybitTradingInstruments();
+    const arrInstrumentGroups = await Promise.all(
+        ["BTC", "ETH", "XAUT"].map((pBaseCoin) => listBybitTradingInstruments(pBaseCoin))
+    );
     const mapPairs = new Map<string, BybitOptionsBasePair>();
-    arrInstruments.forEach((objRow) => {
-        const vBaseCoin = String(objRow.baseCoin || "").trim().toUpperCase();
-        const vQuoteCoin = String(objRow.quoteCoin || String(objRow.settleCoin || "")).trim().toUpperCase();
-        if (!vBaseCoin || !vQuoteCoin || mapPairs.has(`${vBaseCoin}:${vQuoteCoin}`)) {
-            return;
-        }
-        mapPairs.set(`${vBaseCoin}:${vQuoteCoin}`, {
-            baseCoin: vBaseCoin,
-            quoteCoin: vQuoteCoin,
-            displayName: `${vBaseCoin}-${vQuoteCoin}`
+    for (const arrInstruments of arrInstrumentGroups) {
+        arrInstruments.forEach((objRow) => {
+            const vBaseCoin = String(objRow.baseCoin || "").trim().toUpperCase();
+            const vQuoteCoin = String(objRow.quoteCoin || String(objRow.settleCoin || "")).trim().toUpperCase();
+            if (!vBaseCoin || !vQuoteCoin || mapPairs.has(`${vBaseCoin}:${vQuoteCoin}`)) {
+                return;
+            }
+            mapPairs.set(`${vBaseCoin}:${vQuoteCoin}`, {
+                baseCoin: vBaseCoin,
+                quoteCoin: vQuoteCoin,
+                displayName: `${vBaseCoin}-${vQuoteCoin}`
+            });
         });
-    });
+    }
     return Array.from(mapPairs.values());
 }
 
@@ -221,7 +259,7 @@ export async function listBybitOptionsDeliveryTimes(
     if (!vBaseCoin || !vQuoteCoin) {
         return [];
     }
-    const arrInstruments = await listBybitTradingInstruments();
+    const arrInstruments = await listBybitTradingInstruments(vBaseCoin);
     const setDeliveryTimes = new Set<number>();
     arrInstruments.forEach((objRow) => {
         if (String(objRow.baseCoin || "").trim().toUpperCase() !== vBaseCoin) {
@@ -239,25 +277,31 @@ export async function listBybitOptionsDeliveryTimes(
     return Array.from(setDeliveryTimes).sort((pLeft, pRight) => pLeft - pRight);
 }
 
-async function listBybitTickers(pBaseCoin: string): Promise<BybitTickerRow[]> {
+let gTickerCache = new Map<string, { expiresAtMs: number; rows: BybitTickerRow[] }>();
+
+async function listBybitTickers(pBaseCoin: string, pForceRefresh = false): Promise<BybitTickerRow[]> {
     const vBaseCoin = String(pBaseCoin || "").trim().toUpperCase();
     if (!vBaseCoin) {
         return [];
     }
-    return fetchBybitPagedRows<BybitTickerRow>(
+    const vNow = Date.now();
+    const objCached = gTickerCache.get(vBaseCoin);
+    if (!pForceRefresh && objCached && objCached.expiresAtMs > vNow) {
+        return objCached.rows;
+    }
+    const arrRows = await fetchBybitPagedRows<BybitTickerRow>(
         "/tickers",
         (pCursor) => {
-            const objParams = new URLSearchParams({ category: "option" });
+            const objParams = new URLSearchParams({ category: "option", baseCoin: vBaseCoin, limit: "1000" });
             if (pCursor) {
                 objParams.set("cursor", pCursor);
-            }
-            else {
-                objParams.set("baseCoin", vBaseCoin);
             }
             return objParams;
         },
         (pResult) => pResult.list
     );
+    gTickerCache.set(vBaseCoin, { expiresAtMs: vNow + 3_000, rows: arrRows });
+    return arrRows;
 }
 
 export async function listBybitOptionChainRoundedToThousand(
@@ -316,5 +360,113 @@ export async function listBybitOptionChainRoundedToThousand(
         side: vSide,
         rows: arrRows
     };
+}
+
+/** Converts a Bybit delivery timestamp to the yyyy-mm-dd key used by Delta expiries. */
+export function toBybitExpiryDateKeyFromMs(pDeliveryTimeMs: number): string {
+    const vLabel = formatBybitOptionsExpiryLabel(pDeliveryTimeMs);
+    const arrParts = vLabel.split("-");
+    if (arrParts.length !== 3 || arrParts[2].length !== 4) {
+        return "";
+    }
+    return `${arrParts[2]}-${arrParts[1]}-${arrParts[0]}`;
+}
+
+/** Lists Bybit option instruments for one expiry in the same shape used by the arbitrage scanner. */
+export async function listBybitOptionInstruments(
+    pBaseCoin: "BTC" | "ETH" | "XAUT",
+    pDeliveryTimeMs: number,
+    pQuoteCoin = "USDT"
+): Promise<BybitOptionInstrument[]> {
+    const vBaseCoin = String(pBaseCoin || "").trim().toUpperCase();
+    const vQuoteCoin = String(pQuoteCoin || "").trim().toUpperCase() || "USDT";
+    const vDeliveryTime = Math.floor(Number(pDeliveryTimeMs));
+    if (!vBaseCoin || !Number.isFinite(vDeliveryTime) || vDeliveryTime <= 0) {
+        return [];
+    }
+
+    const arrInstruments = await listBybitTradingInstruments(vBaseCoin);
+    const arrOut: BybitOptionInstrument[] = [];
+    for (const objRow of arrInstruments) {
+        const vSymbol = String(objRow.symbol || "").trim().toUpperCase();
+        const objParsed = parseBybitOptionSymbol(vSymbol);
+        if (!objParsed || objParsed.baseCoin !== vBaseCoin) {
+            continue;
+        }
+        const vRowQuote = String(objRow.quoteCoin || objRow.settleCoin || "").trim().toUpperCase();
+        if (vRowQuote && vRowQuote !== vQuoteCoin) {
+            continue;
+        }
+        const vRowDeliveryTime = Math.floor(Number(objRow.deliveryTime));
+        if (vRowDeliveryTime !== vDeliveryTime || !(objParsed.strike > 0)) {
+            continue;
+        }
+        arrOut.push({
+            symbol: vSymbol,
+            side: objParsed.side === "call" ? "CE" : "PE",
+            strike: objParsed.strike,
+            deliveryTime: vRowDeliveryTime,
+            expiryLabel: formatBybitOptionsExpiryLabel(vRowDeliveryTime),
+            quoteCoin: vRowQuote || vQuoteCoin
+        });
+    }
+    arrOut.sort((pLeft, pRight) => pLeft.strike - pRight.strike || pLeft.symbol.localeCompare(pRight.symbol));
+    return arrOut;
+}
+
+/** Fetches top-of-book quotes for symbols from Bybit's paginated option ticker feed. */
+export async function getBybitQuotesForSymbols(
+    pSymbols: string[],
+    _pConcurrency = 2,
+    pForceRefresh = false
+): Promise<Map<string, BybitOptionQuote>> {
+    const arrSymbols = Array.from(new Set(
+        (Array.isArray(pSymbols) ? pSymbols : [])
+            .map((pSymbol) => String(pSymbol || "").trim().toUpperCase())
+            .filter(Boolean)
+    ));
+    const mapOut = new Map<string, BybitOptionQuote>();
+    for (const vSymbol of arrSymbols) {
+        mapOut.set(vSymbol, { symbol: vSymbol, bid: null, ask: null, markPrice: null });
+    }
+
+    const mapSymbolsByBase = new Map<string, string[]>();
+    for (const vSymbol of arrSymbols) {
+        const objParsed = parseBybitOptionSymbol(vSymbol);
+        const vBaseCoin = objParsed?.baseCoin || String(vSymbol.split("-")[0] || "").trim().toUpperCase();
+        if (!vBaseCoin) {
+            continue;
+        }
+        const arrGroup = mapSymbolsByBase.get(vBaseCoin) || [];
+        arrGroup.push(vSymbol);
+        mapSymbolsByBase.set(vBaseCoin, arrGroup);
+    }
+
+    await Promise.all(Array.from(mapSymbolsByBase.entries()).map(async ([pBaseCoin, arrGroup]) => {
+        try {
+            const arrRows = await listBybitTickers(pBaseCoin, pForceRefresh);
+            const mapTickerBySymbol = new Map<string, BybitTickerRow>();
+            for (const objRow of arrRows) {
+                const vSymbol = String(objRow.symbol || "").trim().toUpperCase();
+                if (vSymbol) {
+                    mapTickerBySymbol.set(vSymbol, objRow);
+                }
+            }
+            for (const vSymbol of arrGroup) {
+                const objTicker = mapTickerBySymbol.get(vSymbol);
+                mapOut.set(vSymbol, {
+                    symbol: vSymbol,
+                    bid: objTicker ? toNumber(objTicker.bid1Price) : null,
+                    ask: objTicker ? toNumber(objTicker.ask1Price) : null,
+                    markPrice: objTicker ? toNumber(objTicker.markPrice) : null
+                });
+            }
+        }
+        catch (_objError) {
+            // Keep null quotes for this base coin; the snapshot will report them as partial.
+        }
+    }));
+
+    return mapOut;
 }
 

@@ -1,0 +1,839 @@
+(function () {
+    "use strict";
+
+    var body = document.body;
+    var autoTraderEnabled = body.getAttribute("data-fvg-auto-trader-enabled") === "true";
+    var timeframe = body.getAttribute("data-fvg-timeframe") || "5m";
+
+    var autoTraderButton = document.getElementById("btnRollingFuturesDemoAutoTrader");
+    var collapseButton = document.getElementById("btnManualSettingsCollapse");
+    var manualSettingsBody = document.getElementById("rollingManualSettingsBody");
+    var timeframeSelect = document.getElementById("ddlFvgTimeframe");
+    var pageStatus = document.getElementById("fvgPageStatus");
+    var messageStatus = document.getElementById("fvgMessageStatus");
+    var bullishRange = document.getElementById("fvgBullishRange");
+    var bullishMeta = document.getElementById("fvgBullishMeta");
+    var bearishRange = document.getElementById("fvgBearishRange");
+    var bearishMeta = document.getElementById("fvgBearishMeta");
+    var swingHighPrice = document.getElementById("fvgSwingHighPrice");
+    var swingHighMeta = document.getElementById("fvgSwingHighMeta");
+    var swingLowPrice = document.getElementById("fvgSwingLowPrice");
+    var swingLowMeta = document.getElementById("fvgSwingLowMeta");
+    var messagesBox = document.getElementById("fvgMessages");
+    var eventLog = document.getElementById("fvgDemoEventLog");
+    var logStatus = document.getElementById("fvgLogStatus");
+    var refreshEventsButton = document.getElementById("btnFvgDemoRefreshEvents");
+    var clearEventsButton = document.getElementById("btnFvgDemoClearEvents");
+    var crossoverEventLog = document.getElementById("fvgDemoCrossoverLog");
+    var crossoverLogStatus = document.getElementById("fvgCrossoverLogStatus");
+    var refreshCrossoversButton = document.getElementById("btnFvgDemoRefreshCrossovers");
+    var clearCrossoversButton = document.getElementById("btnFvgDemoClearCrossovers");
+
+    var openPositionsBody = document.getElementById("fvgFuturesOpenPositionsBody");
+    var openPositionsStatus = document.getElementById("fvgOpenPositionsStatus");
+    var refreshOpenPositionsButton = document.getElementById("btnFvgFuturesOpenRefresh");
+    var clearOpenPositionsButton = document.getElementById("btnFvgFuturesOpenClear");
+    var closedPositionsBody = document.getElementById("fvgFuturesClosedPositionsBody");
+    var closedPositionsStatus = document.getElementById("fvgClosedPositionsStatus");
+    var closedFromDate = document.getElementById("txtFvgFuturesClosedFromDate");
+    var closedToDate = document.getElementById("txtFvgFuturesClosedToDate");
+    var closedClearFiltersButton = document.getElementById("btnFvgFuturesClosedClearFilters");
+    var closedRefreshButton = document.getElementById("btnFvgFuturesClosedRefresh");
+    var closedClearButton = document.getElementById("btnFvgFuturesClosedClear");
+    var closedPrevPageButton = document.getElementById("btnFvgFuturesClosedPrevPage");
+    var closedNextPageButton = document.getElementById("btnFvgFuturesClosedNextPage");
+    var closedPageInfo = document.getElementById("fvgFuturesClosedPositionsPageInfo");
+    var closedPageNumbers = document.getElementById("fvgFuturesClosedPageNumbers");
+
+    var priceEl = document.querySelector("#fvgBtcTicker [data-pos-trg-ticker-price]");
+    var tickerStatusEl = document.querySelector("#fvgBtcTicker [data-pos-trg-ticker-vs]");
+
+    var tickerSocket = null;
+    var tickerReconnectTimer = null;
+    var tickerReconnectDelay = 5000;
+
+    var scanTimer = null;
+    var scanAbortController = null;
+    var scanInFlight = false;
+    var latestPayload = null;
+
+    var closedPositions = [];
+    var closedPositionsPage = 1;
+    var closedPositionsPageSize = 10;
+
+    function setPageStatus(pText) {
+        if (pageStatus) { pageStatus.textContent = pText; }
+        if (messageStatus) { messageStatus.textContent = pText; }
+    }
+
+    function getLogElements(pLogType) {
+        return pLogType === "crossover"
+            ? { log: crossoverEventLog, status: crossoverLogStatus, name: "FVG Crossover Log" }
+            : { log: eventLog, status: logStatus, name: "FVG Log" };
+    }
+
+    function setLogStatus(pLogType, pText, pIsError) {
+        var objElements = getLogElements(pLogType);
+        if (!objElements.status) { return; }
+        objElements.status.textContent = pText || "";
+        objElements.status.style.color = pIsError ? "#f87171" : "";
+    }
+
+    function escapeHtml(pValue) {
+        return String(pValue === undefined || pValue === null ? "" : pValue)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function formatIstEventTime(pValue) {
+        var objDate = new Date(String(pValue || ""));
+        if (Number.isNaN(objDate.getTime())) {
+            return "--";
+        }
+        var arrParts = new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23"
+        }).formatToParts(objDate);
+        var objParts = {};
+        arrParts.forEach(function (objPart) {
+            if (objPart.type !== "literal") {
+                objParts[objPart.type] = objPart.value;
+            }
+        });
+        return (objParts.day || "--") + "-" + (objParts.month || "--") + "-" + (objParts.year || "----")
+            + " " + (objParts.hour || "--") + ":" + (objParts.minute || "--") + " IST";
+    }
+
+    function setPositionStatus(pElement, pText, pIsError) {
+        if (!pElement) { return; }
+        pElement.textContent = pText || "";
+        pElement.style.color = pIsError ? "#f87171" : "";
+    }
+
+    function fmtNumber(pValue, pDigits) {
+        var vNumber = Number(pValue);
+        return Number.isFinite(vNumber) ? vNumber.toFixed(pDigits) : "-";
+    }
+
+    function renderPositionSide(pSide) {
+        return escapeHtml(String(pSide || "-").trim().toUpperCase());
+    }
+
+    function renderPositionPnl(pValue) {
+        var vPnl = Number(pValue);
+        if (!Number.isFinite(vPnl)) { return "-"; }
+        var vClass = vPnl > 0 ? "fvg-pnl-positive" : (vPnl < 0 ? "fvg-pnl-negative" : "");
+        return '<span class="fvg-pnl-value ' + vClass + '">' + escapeHtml((vPnl > 0 ? "+" : "") + vPnl.toFixed(2)) + '</span>';
+    }
+
+    function getPositionLotSize(pContractName) {
+        return String(pContractName || "").toUpperCase().indexOf("ETH") >= 0 ? 0.01 : 0.001;
+    }
+
+    function renderOpenPositions(pRows) {
+        if (!openPositionsBody) { return; }
+        var arrRows = (Array.isArray(pRows) ? pRows : []).slice().sort(function (pLeft, pRight) {
+            return new Date(String(pRight && (pRight.openedAt || pRight.updatedAt) || "")).getTime()
+                - new Date(String(pLeft && (pLeft.openedAt || pLeft.updatedAt) || "")).getTime();
+        });
+        if (!arrRows.length) {
+            openPositionsBody.innerHTML = '<tr><td colspan="11" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td></tr>';
+            return;
+        }
+        var vTotalCharges = arrRows.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.charges || 0); }, 0);
+        var bHasPnl = arrRows.some(function (pRow) { return Number.isFinite(Number(pRow && pRow.pnl)); });
+        var vTotalPnl = bHasPnl ? arrRows.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.pnl || 0); }, 0) : null;
+        openPositionsBody.innerHTML = arrRows.map(function (pRow) {
+            var objRow = pRow && typeof pRow === "object" ? pRow : {};
+            var vImportId = String(objRow.importId || objRow.contractName || "");
+            var vMark = objRow.markPrice !== undefined && objRow.markPrice !== null && objRow.markPrice !== ""
+                ? objRow.markPrice
+                : objRow.ltpPrice;
+            return '<tr>'
+                + '<td>' + escapeHtml(objRow.contractName || "-") + '</td>'
+                + '<td>' + renderPositionSide(objRow.side) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(objRow.qty, 0)) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(objRow.entryPrice, 2)) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(vMark, 2)) + '</td>'
+                + '<td>-</td>'
+                + '<td>' + escapeHtml(fmtNumber(objRow.charges, 4)) + '</td>'
+                + '<td>' + renderPositionPnl(objRow.pnl) + '</td>'
+                + '<td>' + escapeHtml(formatIstEventTime(objRow.openedAt)) + '</td>'
+                + '<td>' + escapeHtml(formatIstEventTime(objRow.updatedAt)) + '</td>'
+                + '<td><div class="rolling-demo-table-actions">'
+                + '<button class="rolling-demo-icon-btn warn fvg-delete-open-position" type="button" data-import-id="' + escapeHtml(vImportId) + '" title="Remove this FVG Demo futures position locally" aria-label="Remove this FVG Demo futures position locally">'
+                + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>'
+                + '</button></div></td>'
+                + '</tr>';
+        }).join("") + '<tr class="rolling-demo-total-row">'
+            + '<td colspan="6">Total</td>'
+            + '<td class="rolling-demo-total-value">' + escapeHtml(fmtNumber(vTotalCharges, 4)) + '</td>'
+            + '<td class="rolling-demo-total-value">' + renderPositionPnl(vTotalPnl) + '</td>'
+            + '<td colspan="3">-</td>'
+            + '</tr>';
+    }
+
+    function renderClosedPositionsPage() {
+        if (!closedPositionsBody) { return; }
+        var vTotalPages = Math.max(1, Math.ceil(closedPositions.length / closedPositionsPageSize));
+        closedPositionsPage = Math.min(Math.max(1, closedPositionsPage), vTotalPages);
+        if (!closedPositions.length) {
+            closedPositionsBody.innerHTML = '<tr><td colspan="10" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td></tr>';
+            if (closedPageInfo) { closedPageInfo.textContent = "Page 0 of 0"; }
+            if (closedPageNumbers) { closedPageNumbers.innerHTML = ""; }
+            return;
+        }
+        var vStart = (closedPositionsPage - 1) * closedPositionsPageSize;
+        var arrPageRows = closedPositions.slice(vStart, vStart + closedPositionsPageSize);
+        closedPositionsBody.innerHTML = arrPageRows.map(function (pRow) {
+            var objRow = pRow && typeof pRow === "object" ? pRow : {};
+            var vCloseId = String(objRow.closeId || "");
+            return '<tr>'
+                + '<td>' + escapeHtml(formatIstEventTime(objRow.endAt || objRow.startAt)) + '</td>'
+                + '<td>' + escapeHtml(objRow.symbol || "-") + '</td>'
+                + '<td>' + renderPositionSide(objRow.side) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(getPositionLotSize(objRow.symbol), 3)) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(objRow.qty, 0)) + '</td>'
+                + '<td>' + (objRow.buyPrice === null || objRow.buyPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.buyPrice, 2))) + '</td>'
+                + '<td>' + (objRow.sellPrice === null || objRow.sellPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.sellPrice, 2))) + '</td>'
+                + '<td>' + escapeHtml(fmtNumber(objRow.charges, 2)) + '</td>'
+                + '<td>' + renderPositionPnl(objRow.pnl) + '</td>'
+                + '<td><div class="rolling-demo-table-actions">'
+                + '<button class="rolling-demo-icon-btn warn fvg-delete-closed-position" type="button" data-close-id="' + escapeHtml(vCloseId) + '" title="Delete this closed position permanently" aria-label="Delete this closed position permanently">'
+                + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>'
+                + '</button></div></td>'
+                + '</tr>';
+        }).join("");
+        var vTotalCharges = closedPositions.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.charges || 0); }, 0);
+        var bHasPnl = closedPositions.some(function (pRow) { return Number.isFinite(Number(pRow && pRow.pnl)); });
+        var vTotalPnl = bHasPnl ? closedPositions.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.pnl || 0); }, 0) : null;
+        closedPositionsBody.innerHTML += '<tr class="rolling-demo-total-row">'
+            + '<td colspan="7">Total</td>'
+            + '<td class="rolling-demo-total-value">' + escapeHtml(fmtNumber(vTotalCharges, 2)) + '</td>'
+            + '<td class="rolling-demo-total-value">' + renderPositionPnl(vTotalPnl) + '</td>'
+            + '<td>-</td>'
+            + '</tr>';
+        if (closedPageInfo) {
+            closedPageInfo.textContent = "Page " + closedPositionsPage + " of " + vTotalPages + " | " + closedPositions.length + " records";
+        }
+        if (closedPageNumbers) {
+            var arrButtons = [];
+            for (var vPage = 1; vPage <= vTotalPages; vPage += 1) {
+                arrButtons.push('<button class="rolling-demo-icon-btn ' + (vPage === closedPositionsPage ? "primary" : "warn") + ' fvg-closed-page-btn" type="button" data-page="' + vPage + '">' + vPage + '</button>');
+            }
+            closedPageNumbers.innerHTML = arrButtons.join("");
+        }
+    }
+
+    function renderClosedPositions(pRows) {
+        closedPositions = Array.isArray(pRows) ? pRows.slice() : [];
+        renderClosedPositionsPage();
+    }
+
+    function renderLogEvents(pLogType, pRows) {
+        var objElements = getLogElements(pLogType);
+        if (!objElements.log) { return; }
+        var arrRows = Array.isArray(pRows) ? pRows : [];
+        if (!arrRows.length) {
+            objElements.log.innerHTML = '<div class="rolling-demo-event-empty">'
+                + (pLogType === "crossover" ? "No FVG crossover messages yet." : "No FVG messages yet.")
+                + '</div>';
+            return;
+        }
+
+        var vPercentField = pLogType === "crossover" ? "overlapPercent" : "gapPercent";
+        var vBadgeLabel = pLogType === "crossover" ? "Overlap " : "Gap ";
+
+        objElements.log.innerHTML = arrRows.map(function (objRow) {
+            var objSafeRow = objRow && typeof objRow === "object" ? objRow : {};
+            var objPayload = objSafeRow.payload && typeof objSafeRow.payload === "object" ? objSafeRow.payload : {};
+            var vSeverity = String(objSafeRow.severity || "info").trim().toLowerCase();
+            if (["success", "warning", "error", "info"].indexOf(vSeverity) < 0) {
+                vSeverity = "info";
+            }
+            var vEventId = String(objSafeRow.eventId || "").trim();
+            var vPercent = Number(objPayload[vPercentField]);
+            var vPercentBadge = Number.isFinite(vPercent) && vPercent > 0
+                ? '<span class="rolling-demo-event-badge engine">' + vBadgeLabel + vPercent.toFixed(3) + '%</span>'
+                : "";
+            var vTimeframeBadge = objPayload.timeframe
+                ? '<span class="rolling-demo-event-badge">' + escapeHtml(String(objPayload.timeframe).toUpperCase()) + '</span>'
+                : "";
+
+            return '<article class="rolling-demo-event-item ' + vSeverity + '">'
+                + '<div class="rolling-demo-event-head">'
+                + '<div class="rolling-demo-event-title-stack">'
+                + '<strong class="rolling-demo-event-title">' + escapeHtml(objSafeRow.title || "FVG Message") + '</strong>'
+                + vPercentBadge
+                + vTimeframeBadge
+                + '</div>'
+                + '<div style="display:flex; align-items:center; gap:10px;">'
+                + '<span class="rolling-demo-event-time">' + escapeHtml(formatIstEventTime(objSafeRow.createdAt)) + '</span>'
+                + '<button class="rolling-demo-icon-btn warn fvg-delete-event" type="button" data-log-type="' + escapeHtml(pLogType) + '" data-event-id="' + escapeHtml(vEventId) + '" title="Delete this message" aria-label="Delete this message">'
+                + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>'
+                + '</button>'
+                + '</div>'
+                + '</div>'
+                + '<p class="rolling-demo-event-message">' + escapeHtml(objSafeRow.message || "") + '</p>'
+                + '</article>';
+        }).join("");
+    }
+
+    async function loadLogEvents(pLogType, pShowStatus) {
+        var objElements = getLogElements(pLogType);
+        try {
+            var objResponse = await fetch("/api/fvg-demo/events?logType=" + encodeURIComponent(pLogType), { credentials: "same-origin" });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") {
+                throw new Error(objJson.message || "Unable to load " + objElements.name + ".");
+            }
+            renderLogEvents(pLogType, objJson.data || []);
+            if (pShowStatus) {
+                setLogStatus(pLogType, objElements.name + " refreshed.");
+            }
+        }
+        catch (objError) {
+            setLogStatus(pLogType, objError instanceof Error ? objError.message : "Unable to load " + objElements.name + ".", true);
+        }
+    }
+
+    async function deleteLogEvent(pLogType, pEventId) {
+        var objElements = getLogElements(pLogType);
+        var objResponse = await fetch("/api/fvg-demo/events/delete", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ logType: pLogType, eventId: pEventId })
+        });
+        var objJson = await readJson(objResponse);
+        if (!objResponse.ok || objJson.status !== "success") {
+            throw new Error(objJson.message || "Unable to delete " + objElements.name + " entry.");
+        }
+        return objJson.message || objElements.name + " entry deleted.";
+    }
+
+    async function clearLogEvents(pLogType) {
+        var objElements = getLogElements(pLogType);
+        if (!window.confirm("Delete all messages from the " + objElements.name + "?")) {
+            return;
+        }
+        try {
+            var objResponse = await fetch("/api/fvg-demo/events/clear", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ logType: pLogType })
+            });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") {
+                throw new Error(objJson.message || "Unable to clear " + objElements.name + ".");
+            }
+            renderLogEvents(pLogType, []);
+            setLogStatus(pLogType, objJson.message || objElements.name + " cleared.");
+        }
+        catch (objError) {
+            setLogStatus(pLogType, objError instanceof Error ? objError.message : "Unable to clear " + objElements.name + ".", true);
+        }
+    }
+
+    function setAutoTraderUi(pEnabled) {
+        if (!autoTraderButton) { return; }
+        autoTraderButton.textContent = pEnabled ? "Auto Trader - ON" : "Auto Trader - OFF";
+        autoTraderButton.classList.toggle("primary", pEnabled);
+        autoTraderButton.classList.toggle("warn", !pEnabled);
+    }
+
+    function renderMessages(pMessages) {
+        if (!messagesBox) { return; }
+        while (messagesBox.firstChild) {
+            messagesBox.removeChild(messagesBox.firstChild);
+        }
+        (Array.isArray(pMessages) ? pMessages : []).forEach(function (pMessage) {
+            var objLine = document.createElement("div");
+            var vText = String(pMessage || "");
+            objLine.className = "fvg-message-line" + (vText.indexOf("Auto Trader OFF") === 0 ? " is-paused" : "");
+            objLine.textContent = vText;
+            messagesBox.appendChild(objLine);
+        });
+    }
+
+    function renderRange(pRange, pRangeEl, pMetaEl, pEmptyText) {
+        if (pRange) {
+            if (pRangeEl) { pRangeEl.textContent = pRange.rangeText || "--"; }
+            if (pMetaEl) { pMetaEl.textContent = "Gap " + (pRange.gapText || "--") + " · " + (pRange.datetime || "--"); }
+            return;
+        }
+        if (pRangeEl) { pRangeEl.textContent = "--"; }
+        if (pMetaEl) { pMetaEl.textContent = pEmptyText; }
+    }
+
+    function renderSwing(pSwing, pPriceEl, pMetaEl) {
+        if (pSwing) {
+            if (pPriceEl) { pPriceEl.textContent = pSwing.priceText || "--"; }
+            if (pMetaEl) { pMetaEl.textContent = pSwing.datetime || "--"; }
+            return;
+        }
+        if (pPriceEl) { pPriceEl.textContent = "--"; }
+        if (pMetaEl) { pMetaEl.textContent = "No confirmed swing in the last 20 completed candles"; }
+    }
+
+    function renderPayload(pPayload) {
+        if (!pPayload) { return; }
+        latestPayload = pPayload;
+        renderRange(pPayload.bullish, bullishRange, bullishMeta, "No FVG in the last 20 completed candles");
+        renderRange(pPayload.bearish, bearishRange, bearishMeta, "No FVG in the last 20 completed candles");
+        renderSwing(pPayload.swingHigh, swingHighPrice, swingHighMeta);
+        renderSwing(pPayload.swingLow, swingLowPrice, swingLowMeta);
+        renderMessages(pPayload.messages || []);
+        if (pPayload.statusText) {
+            setPageStatus(pPayload.statusText);
+        }
+    }
+
+    function clearDisplayedRanges() {
+        if (bullishRange) { bullishRange.textContent = "--"; }
+        if (bullishMeta) { bullishMeta.textContent = "Recalculating..."; }
+        if (bearishRange) { bearishRange.textContent = "--"; }
+        if (bearishMeta) { bearishMeta.textContent = "Recalculating..."; }
+        if (swingHighPrice) { swingHighPrice.textContent = "--"; }
+        if (swingHighMeta) { swingHighMeta.textContent = "Recalculating..."; }
+        if (swingLowPrice) { swingLowPrice.textContent = "--"; }
+        if (swingLowMeta) { swingLowMeta.textContent = "Recalculating..."; }
+    }
+
+    async function readJson(pResponse) {
+        try {
+            return await pResponse.json();
+        }
+        catch (_error) {
+            return {};
+        }
+    }
+
+    async function postJson(pUrl, pPayload) {
+        var objResponse = await fetch(pUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pPayload || {})
+        });
+        var objJson = await readJson(objResponse);
+        if (!objResponse.ok || objJson.status !== "success") {
+            throw new Error(objJson.message || "Request failed.");
+        }
+        return objJson;
+    }
+
+    async function loadOpenPositions(pShowStatus) {
+        try {
+            var objResponse = await fetch("/api/fvg-demo/open-positions", { credentials: "same-origin" });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") {
+                throw new Error(objJson.message || "Unable to load FVG Demo futures open positions.");
+            }
+            renderOpenPositions(objJson.data && objJson.data.positions);
+            if (pShowStatus) { setPositionStatus(openPositionsStatus, "Futures open positions refreshed."); }
+        }
+        catch (objError) {
+            setPositionStatus(openPositionsStatus, objError instanceof Error ? objError.message : "Unable to load FVG Demo futures open positions.", true);
+        }
+    }
+
+    async function loadClosedPositions(pShowStatus) {
+        try {
+            var objQuery = new URLSearchParams();
+            if (closedFromDate instanceof HTMLInputElement && closedFromDate.value) {
+                objQuery.set("fromDate", closedFromDate.value);
+            }
+            if (closedToDate instanceof HTMLInputElement && closedToDate.value) {
+                objQuery.set("toDate", closedToDate.value);
+            }
+            var vQuery = objQuery.toString();
+            var objResponse = await fetch("/api/fvg-demo/closed-positions" + (vQuery ? "?" + vQuery : ""), { credentials: "same-origin" });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") {
+                throw new Error(objJson.message || "Unable to load FVG Demo futures closed positions.");
+            }
+            closedPositionsPage = 1;
+            renderClosedPositions(objJson.data && objJson.data.positions);
+            if (pShowStatus) { setPositionStatus(closedPositionsStatus, "Futures closed positions refreshed."); }
+        }
+        catch (objError) {
+            setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to load FVG Demo futures closed positions.", true);
+        }
+    }
+
+    async function saveSettings(pPatch) {
+        var objResponse = await fetch("/api/fvg-demo/settings", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pPatch || {})
+        });
+        var objJson = await readJson(objResponse);
+        if (!objResponse.ok || objJson.status !== "success") {
+            throw new Error(objJson.message || "Unable to save FVG Demo settings.");
+        }
+        return objJson.data || {};
+    }
+
+    function setTickerIdle(pText) {
+        if (priceEl) { priceEl.textContent = "--"; }
+        if (tickerStatusEl) { tickerStatusEl.textContent = pText || ""; }
+    }
+
+    function clearTickerReconnect() {
+        if (tickerReconnectTimer) {
+            clearTimeout(tickerReconnectTimer);
+            tickerReconnectTimer = null;
+        }
+    }
+
+    function disconnectTicker() {
+        clearTickerReconnect();
+        if (tickerSocket) {
+            try {
+                tickerSocket.onopen = null;
+                tickerSocket.onmessage = null;
+                tickerSocket.onclose = null;
+                tickerSocket.onerror = null;
+                tickerSocket.close();
+            }
+            catch (_error) {
+            }
+        }
+        tickerSocket = null;
+    }
+
+    function scheduleTickerReconnect() {
+        if (tickerReconnectTimer || !autoTraderEnabled) { return; }
+        tickerReconnectTimer = setTimeout(function () {
+            tickerReconnectTimer = null;
+            connectTicker();
+        }, tickerReconnectDelay);
+    }
+
+    function connectTicker() {
+        if (!autoTraderEnabled) { return; }
+        if (tickerSocket && (tickerSocket.readyState === WebSocket.OPEN || tickerSocket.readyState === WebSocket.CONNECTING)) {
+            return;
+        }
+        disconnectTicker();
+
+        var objSocket = new WebSocket("wss://public-socket.india.delta.exchange");
+        tickerSocket = objSocket;
+        if (tickerStatusEl) { tickerStatusEl.textContent = "Connecting..."; }
+
+        objSocket.onopen = function () {
+            if (tickerSocket !== objSocket) { return; }
+            objSocket.send(JSON.stringify({
+                type: "subscribe",
+                payload: { channels: [{ name: "ticker", symbols: ["BTCUSD"] }] }
+            }));
+            objSocket.send(JSON.stringify({ type: "enable_heartbeat" }));
+            if (tickerStatusEl) { tickerStatusEl.textContent = "Live"; }
+        };
+
+        objSocket.onmessage = function (objEvent) {
+            try {
+                var objMessage = JSON.parse(String(objEvent.data || ""));
+                var vType = String((objMessage && objMessage.type) || "").trim().toLowerCase();
+                if (vType === "heartbeat" || vType === "ping" || vType !== "ticker") { return; }
+                var arrRows = Array.isArray(objMessage.d) ? objMessage.d : [];
+                if (!arrRows.length && (objMessage.s || objMessage.symbol)) { arrRows.push(objMessage); }
+                arrRows.forEach(function (objRow) {
+                    var vSymbol = String((objRow && (objRow.s || objRow.symbol)) || "").trim().toUpperCase();
+                    if (vSymbol !== "BTCUSD") { return; }
+                    var vMarkPrice = Number(objRow && (objRow.m !== undefined ? objRow.m : objRow.mark_price));
+                    if (Number.isFinite(vMarkPrice) && priceEl) {
+                        priceEl.textContent = vMarkPrice.toFixed(2);
+                    }
+                });
+            }
+            catch (_error) {
+            }
+        };
+
+        objSocket.onclose = function () {
+            if (tickerSocket === objSocket) {
+                tickerSocket = null;
+                scheduleTickerReconnect();
+            }
+        };
+
+        objSocket.onerror = function () {
+            scheduleTickerReconnect();
+        };
+    }
+
+    function getScanIntervalMs() {
+        var vMap = { "1m": 15000, "2m": 20000, "3m": 25000, "5m": 30000, "15m": 30000, "30m": 45000, "1h": 60000, "2h": 60000, "4h": 60000 };
+        return Number(vMap[timeframe] || 30000);
+    }
+
+    async function runFvgScan() {
+        if (!autoTraderEnabled || scanInFlight) { return; }
+        scanInFlight = true;
+        scanAbortController = new AbortController();
+        setPageStatus("Calculating...");
+        try {
+            var objResponse = await fetch("/api/fvg-demo/latest-fvgs", {
+                credentials: "same-origin",
+                signal: scanAbortController.signal
+            });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") {
+                throw new Error(objJson.message || "Unable to calculate FVG.");
+            }
+            renderPayload(objJson.data || {});
+            void loadLogEvents("fvg", false);
+            void loadLogEvents("crossover", false);
+        }
+        catch (objError) {
+            if (objError && objError.name === "AbortError") { return; }
+            setPageStatus("FVG scan failed: " + (objError instanceof Error ? objError.message : "Unknown error"));
+        }
+        finally {
+            scanInFlight = false;
+            scanAbortController = null;
+        }
+    }
+
+    function startFvgScanning() {
+        if (scanTimer) { return; }
+        void runFvgScan();
+        scanTimer = setInterval(runFvgScan, getScanIntervalMs());
+    }
+
+    function stopFvgScanning(pSetPaused) {
+        if (scanTimer) {
+            clearInterval(scanTimer);
+            scanTimer = null;
+        }
+        if (scanAbortController) {
+            scanAbortController.abort();
+            scanAbortController = null;
+        }
+        scanInFlight = false;
+        if (pSetPaused !== false) {
+            setPageStatus("Paused — Auto Trader OFF");
+        }
+    }
+
+    if (autoTraderButton) {
+        autoTraderButton.addEventListener("click", async function () {
+            var bNext = !autoTraderEnabled;
+            try {
+                var objData = await saveSettings({ autoTraderEnabled: bNext });
+                autoTraderEnabled = bNext;
+                if (typeof objData.timeframe === "string") {
+                    timeframe = objData.timeframe;
+                    if (timeframeSelect) { timeframeSelect.value = timeframe; }
+                }
+                setAutoTraderUi(autoTraderEnabled);
+                if (autoTraderEnabled) {
+                    renderPayload(objData.payload || latestPayload);
+                    connectTicker();
+                    startFvgScanning();
+                }
+                else {
+                    stopFvgScanning();
+                    disconnectTicker();
+                    setTickerIdle("Auto Trader OFF");
+                    renderPayload(objData.payload || latestPayload);
+                }
+            }
+            catch (objError) {
+                setAutoTraderUi(autoTraderEnabled);
+                setPageStatus("Unable to save Auto Trader state: " + (objError instanceof Error ? objError.message : "Unknown error"));
+            }
+        });
+    }
+
+    if (timeframeSelect) {
+        timeframeSelect.addEventListener("change", async function () {
+            var vNext = timeframeSelect.value;
+            try {
+                var objData = await saveSettings({ timeframe: vNext });
+                timeframe = vNext;
+                if (typeof objData.autoTraderEnabled === "boolean") {
+                    autoTraderEnabled = objData.autoTraderEnabled;
+                }
+                setAutoTraderUi(autoTraderEnabled);
+                clearDisplayedRanges();
+
+                if (autoTraderEnabled) {
+                    stopFvgScanning(false);
+                    connectTicker();
+                    startFvgScanning();
+                }
+                else {
+                    disconnectTicker();
+                    setTickerIdle("Auto Trader OFF");
+                    renderPayload(objData.payload || {});
+                }
+            }
+            catch (objError) {
+                timeframeSelect.value = timeframe;
+                setPageStatus("Unable to save time frame: " + (objError instanceof Error ? objError.message : "Unknown error"));
+            }
+        });
+    }
+
+    function bindLogDeleteEvents(pLogType, pLogElement) {
+        pLogElement?.addEventListener("click", function (objEvent) {
+            var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+            var objDeleteButton = objTarget ? objTarget.closest(".fvg-delete-event") : null;
+            if (!(objDeleteButton instanceof HTMLButtonElement)) {
+                return;
+            }
+            var vEventId = String(objDeleteButton.dataset.eventId || "").trim();
+            if (!vEventId) {
+                setLogStatus(pLogType, "Unable to find the selected message.", true);
+                return;
+            }
+            void deleteLogEvent(pLogType, vEventId).then(function (strMessage) {
+                setLogStatus(pLogType, strMessage);
+                return loadLogEvents(pLogType, false);
+            }).catch(function (objError) {
+                setLogStatus(pLogType, objError instanceof Error ? objError.message : "Unable to delete log entry.", true);
+            });
+        });
+    }
+
+    refreshEventsButton?.addEventListener("click", function () {
+        void loadLogEvents("fvg", true);
+    });
+    clearEventsButton?.addEventListener("click", function () {
+        void clearLogEvents("fvg");
+    });
+    refreshCrossoversButton?.addEventListener("click", function () {
+        void loadLogEvents("crossover", true);
+    });
+    clearCrossoversButton?.addEventListener("click", function () {
+        void clearLogEvents("crossover");
+    });
+    bindLogDeleteEvents("fvg", eventLog);
+    bindLogDeleteEvents("crossover", crossoverEventLog);
+
+    refreshOpenPositionsButton?.addEventListener("click", function () {
+        void loadOpenPositions(true);
+    });
+    clearOpenPositionsButton?.addEventListener("click", function () {
+        if (!window.confirm("Clear all FVG Demo futures open positions locally? No Delta Exchange order will be placed.")) {
+            return;
+        }
+        void postJson("/api/fvg-demo/open-positions/clear", {}).then(function (objJson) {
+            renderOpenPositions([]);
+            setPositionStatus(openPositionsStatus, objJson.message || "Futures open positions cleared locally.");
+        }).catch(function (objError) {
+            setPositionStatus(openPositionsStatus, objError instanceof Error ? objError.message : "Unable to clear futures open positions.", true);
+        });
+    });
+    openPositionsBody?.addEventListener("click", function (objEvent) {
+        var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+        var objDeleteButton = objTarget ? objTarget.closest(".fvg-delete-open-position") : null;
+        if (!(objDeleteButton instanceof HTMLButtonElement)) { return; }
+        var vImportId = String(objDeleteButton.dataset.importId || "").trim();
+        if (!vImportId || !window.confirm("Remove this futures position locally? No Delta Exchange order will be placed.")) {
+            return;
+        }
+        void postJson("/api/fvg-demo/open-positions/delete", { importId: vImportId }).then(function (objJson) {
+            setPositionStatus(openPositionsStatus, objJson.message || "Futures open position removed locally.");
+            return loadOpenPositions(false);
+        }).catch(function (objError) {
+            setPositionStatus(openPositionsStatus, objError instanceof Error ? objError.message : "Unable to remove futures open position.", true);
+        });
+    });
+
+    closedFromDate?.addEventListener("change", function () { void loadClosedPositions(false); });
+    closedToDate?.addEventListener("change", function () { void loadClosedPositions(false); });
+    closedClearFiltersButton?.addEventListener("click", function () {
+        if (closedFromDate instanceof HTMLInputElement) { closedFromDate.value = ""; }
+        if (closedToDate instanceof HTMLInputElement) { closedToDate.value = ""; }
+        void loadClosedPositions(false);
+    });
+    closedRefreshButton?.addEventListener("click", function () {
+        void loadClosedPositions(true);
+    });
+    closedClearButton?.addEventListener("click", function () {
+        if (!window.confirm("Clear all FVG Demo futures closed positions locally?")) {
+            return;
+        }
+        void postJson("/api/fvg-demo/closed-positions/clear", {}).then(function (objJson) {
+            renderClosedPositions([]);
+            setPositionStatus(closedPositionsStatus, objJson.message || "Futures closed positions cleared locally.");
+        }).catch(function (objError) {
+            setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to clear futures closed positions.", true);
+        });
+    });
+    closedPrevPageButton?.addEventListener("click", function () {
+        if (closedPositionsPage <= 1) { return; }
+        closedPositionsPage -= 1;
+        renderClosedPositionsPage();
+    });
+    closedNextPageButton?.addEventListener("click", function () {
+        var vTotalPages = Math.max(1, Math.ceil(closedPositions.length / closedPositionsPageSize));
+        if (closedPositionsPage >= vTotalPages) { return; }
+        closedPositionsPage += 1;
+        renderClosedPositionsPage();
+    });
+    closedPageNumbers?.addEventListener("click", function (objEvent) {
+        var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+        var objPageButton = objTarget ? objTarget.closest(".fvg-closed-page-btn") : null;
+        if (!(objPageButton instanceof HTMLButtonElement)) { return; }
+        var vPage = Number(objPageButton.dataset.page || 0);
+        if (!Number.isFinite(vPage) || vPage <= 0) { return; }
+        closedPositionsPage = vPage;
+        renderClosedPositionsPage();
+    });
+    closedPositionsBody?.addEventListener("click", function (objEvent) {
+        var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+        var objDeleteButton = objTarget ? objTarget.closest(".fvg-delete-closed-position") : null;
+        if (!(objDeleteButton instanceof HTMLButtonElement)) { return; }
+        var vCloseId = String(objDeleteButton.dataset.closeId || "").trim();
+        if (!vCloseId || !window.confirm("Delete this closed position permanently?")) {
+            return;
+        }
+        void postJson("/api/fvg-demo/closed-positions/delete", { closeId: vCloseId }).then(function (objJson) {
+            setPositionStatus(closedPositionsStatus, objJson.message || "Futures closed position deleted.");
+            return loadClosedPositions(false);
+        }).catch(function (objError) {
+            setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to delete closed position.", true);
+        });
+    });
+
+    if (collapseButton) {
+        collapseButton.addEventListener("click", function () {
+            var bWasCollapsed = manualSettingsBody && manualSettingsBody.classList.contains("is-collapsed");
+            var bNowCollapsed = !bWasCollapsed;
+            if (manualSettingsBody) { manualSettingsBody.classList.toggle("is-collapsed", bNowCollapsed); }
+            collapseButton.classList.toggle("is-collapsed", bNowCollapsed);
+            collapseButton.setAttribute("aria-expanded", bNowCollapsed ? "false" : "true");
+            collapseButton.setAttribute("title", bNowCollapsed ? "Expand Manual Settings" : "Collapse Manual Settings");
+            collapseButton.setAttribute("aria-label", bNowCollapsed ? "Expand Manual Settings" : "Collapse Manual Settings");
+        });
+    }
+
+    setAutoTraderUi(autoTraderEnabled);
+    if (timeframeSelect) { timeframeSelect.value = timeframe; }
+    void loadLogEvents("fvg", false);
+    void loadLogEvents("crossover", false);
+    void loadOpenPositions(false);
+    void loadClosedPositions(false);
+    if (autoTraderEnabled) {
+        connectTicker();
+        startFvgScanning();
+    }
+    else {
+        setPageStatus("Paused — Auto Trader OFF");
+    }
+})();

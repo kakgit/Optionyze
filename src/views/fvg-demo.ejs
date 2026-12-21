@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <%- include('partials/brand-head') %>
+    <link rel="stylesheet" href="/css/app-shell.css" />
+    <link rel="stylesheet" href="/css/account-menu.css" />
+    <link rel="stylesheet" href="/css/rolling-options-pt-de.css" />
+    <%
+        const vAssetVersion = String(Math.floor(Date.now() / 1000));
+    %>
+    <style>
+        .fvg-ticker-wrap { margin-right:auto; }
+        .fvg-controls { display:flex; flex-direction:column; gap:14px; }
+        .fvg-control-row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
+        .fvg-field { display:flex; flex-direction:column; gap:6px; min-width:180px; }
+        .fvg-field label { font-size:.9rem; font-weight:600; color:var(--app-muted); }
+        .fvg-field select {
+            min-height:42px;
+            padding:0 12px;
+            border-radius:12px;
+            border:1px solid var(--app-line-strong);
+            background:rgba(255,255,255,.03);
+            color:var(--app-text);
+            font:inherit;
+        }
+        .fvg-result-grid,
+        .fvg-structure-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
+        .fvg-result-card { padding:16px; border-radius:16px; border:1px solid var(--app-line); background:rgba(255,255,255,.03); }
+        .fvg-result-card.fvg-bullish { border-color:rgba(134,239,172,.35); }
+        .fvg-result-card.fvg-bearish { border-color:rgba(255,181,181,.35); }
+        .fvg-result-title { margin:0 0 8px; font-size:1rem; }
+        .fvg-bullish .fvg-result-title { color:#86efac; }
+        .fvg-bearish .fvg-result-title { color:#ffb5b5; }
+        .fvg-swing-high .fvg-result-title { color:#93c5fd; }
+        .fvg-swing-low .fvg-result-title { color:#fbbf24; }
+        .fvg-range-value { font-size:1.15rem; font-weight:700; font-variant-numeric:tabular-nums; }
+        .fvg-range-meta { margin-top:6px; color:var(--app-muted); font-size:.85rem; }
+        .fvg-message-panel { padding:16px; }
+        .fvg-message-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+        .fvg-message-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-message-line { margin:5px 0; color:var(--app-muted); font-size:.9rem; line-height:1.45; }
+        .fvg-message-line.is-paused { color:var(--app-warn); font-weight:700; }
+        .fvg-page-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-log-status { flex:1; color:var(--app-muted); font-size:.85rem; }
+        .fvg-log-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
+        .fvg-positions-section { margin-top:14px; }
+        .fvg-positions-card-head {
+            display:flex;
+            align-items:center;
+            flex-wrap:wrap;
+            gap:12px;
+        }
+        .fvg-positions-card-head > h2 { margin-right:auto; }
+        .fvg-positions-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-positions-filters { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+        .fvg-positions-filters input {
+            min-height:38px;
+            padding:0 10px;
+            border-radius:10px;
+            border:1px solid var(--app-line-strong);
+            background:rgba(255,255,255,.03);
+            color:var(--app-text);
+            font:inherit;
+        }
+        .fvg-positions-pagination { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+        .fvg-positions-page-numbers { display:flex; flex-wrap:wrap; gap:6px; }
+        .fvg-positions-table th,
+        .fvg-positions-table td { white-space:nowrap; }
+        .fvg-pnl-positive { color:#86efac; }
+        .fvg-pnl-negative { color:#f87171; }
+        @media (max-width:1100px) {
+            .fvg-log-grid { grid-template-columns:1fr; }
+        }
+        @media (max-width:800px) {
+            .fvg-result-grid,
+            .fvg-structure-grid { grid-template-columns:1fr; }
+        }
+    </style>
+</head>
+<body class="app-page"
+      data-fvg-auto-trader-enabled="<%= fvgAutoTraderEnabled ? 'true' : 'false' %>"
+      data-fvg-timeframe="<%= fvgTimeframe %>">
+    <div class="app-layout">
+        <%- include('partials/app-header', { currentAccount }) %>
+
+        <section class="rolling-demo-section rolling-manual-settings-section" id="fvgManualSettingsSection">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head">
+                    <h2 class="rolling-manual-settings-title">Manual Settings</h2>
+                    <div class="rolling-pos-trg-section fvg-ticker-wrap">
+                        <div class="rolling-pos-trg-ticker" id="fvgBtcTicker">
+                            <span class="rolling-pos-trg-ticker-label">BTCUSD</span>
+                            <strong data-pos-trg-ticker-price>--</strong>
+                            <span class="rolling-pos-trg-ticker-vs" data-pos-trg-ticker-vs><%= fvgAutoTraderEnabled ? 'Connecting...' : 'Auto Trader OFF' %></span>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-card-tools" aria-label="Manual Settings">
+                        <button class="rolling-demo-btn <%= fvgAutoTraderEnabled ? 'primary' : 'warn' %>" type="button" id="btnRollingFuturesDemoAutoTrader" title="Toggle Auto Trader" aria-label="Toggle Auto Trader" style="width:auto">Auto Trader - <%= fvgAutoTraderEnabled ? 'ON' : 'OFF' %></button>
+                        <button class="rolling-manual-settings-collapse-btn is-collapsed" type="button" id="btnManualSettingsCollapse" title="Expand Manual Settings" aria-label="Expand Manual Settings" aria-expanded="false">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M7 9l5 5 5-5" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="rolling-manual-settings-body is-collapsed" id="rollingManualSettingsBody">
+                    <div class="fvg-controls" id="fvgDemoControls">
+                        <div class="fvg-control-row">
+                            <div class="fvg-field">
+                                <label for="ddlFvgTimeframe">Time Frame</label>
+                                <select id="ddlFvgTimeframe">
+                                    <% fvgTimeframeOptions.forEach(function (objOption) { %>
+                                    <option value="<%= objOption.value %>" <%= objOption.value === fvgTimeframe ? 'selected' : '' %>><%= objOption.label %></option>
+                                    <% }); %>
+                                </select>
+                            </div>
+                            <div class="fvg-page-status" id="fvgPageStatus"><%= fvgPayload.statusText %></div>
+                        </div>
+
+                        <div class="fvg-structure-grid">
+                            <div class="fvg-result-card fvg-swing-high">
+                                <h3 class="fvg-result-title">Latest Swing High</h3>
+                                <div class="fvg-range-value" id="fvgSwingHighPrice"><%= fvgPayload.swingHigh ? fvgPayload.swingHigh.priceText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgSwingHighMeta"><%= fvgPayload.swingHigh ? fvgPayload.swingHigh.datetime : 'No confirmed swing in the last 20 completed candles' %></div>
+                            </div>
+                            <div class="fvg-result-card fvg-swing-low">
+                                <h3 class="fvg-result-title">Latest Swing Low</h3>
+                                <div class="fvg-range-value" id="fvgSwingLowPrice"><%= fvgPayload.swingLow ? fvgPayload.swingLow.priceText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgSwingLowMeta"><%= fvgPayload.swingLow ? fvgPayload.swingLow.datetime : 'No confirmed swing in the last 20 completed candles' %></div>
+                            </div>
+                        </div>
+
+                        <div class="fvg-result-grid">
+                            <div class="fvg-result-card fvg-bullish">
+                                <h3 class="fvg-result-title">Latest Bullish FVG Range</h3>
+                                <div class="fvg-range-value" id="fvgBullishRange"><%= fvgPayload.bullish ? fvgPayload.bullish.rangeText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgBullishMeta"><%= fvgPayload.bullish ? ('Gap ' + fvgPayload.bullish.gapText + ' · ' + fvgPayload.bullish.datetime) : 'No FVG in the last 20 completed candles' %></div>
+                            </div>
+                            <div class="fvg-result-card fvg-bearish">
+                                <h3 class="fvg-result-title">Latest Bearish FVG Range</h3>
+                                <div class="fvg-range-value" id="fvgBearishRange"><%= fvgPayload.bearish ? fvgPayload.bearish.rangeText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgBearishMeta"><%= fvgPayload.bearish ? ('Gap ' + fvgPayload.bearish.gapText + ' · ' + fvgPayload.bearish.datetime) : 'No FVG in the last 20 completed candles' %></div>
+                            </div>
+                        </div>
+
+                        <div class="app-panel fvg-message-panel">
+                            <div class="fvg-message-head">
+                                <div class="rolling-demo-manual-title">FVG Messages</div>
+                                <div class="fvg-message-status" id="fvgMessageStatus"><%= fvgPayload.statusText %></div>
+                            </div>
+                            <div id="fvgMessages">
+                                <% fvgPayload.messages.forEach(function (strMessage) { %>
+                                <div class="fvg-message-line <%= String(strMessage).indexOf('Auto Trader OFF') === 0 ? 'is-paused' : '' %>"><%= strMessage %></div>
+                                <% }); %>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section fvg-positions-section" id="fvgFuturesOpenPositions">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head fvg-positions-card-head">
+                    <h2>Futures Open Positions</h2>
+                    <div class="fvg-positions-status" id="fvgOpenPositionsStatus"></div>
+                    <div class="rolling-demo-card-tools">
+                        <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgFuturesOpenClear" title="Clear all FVG Demo futures open positions locally" aria-label="Clear all FVG Demo futures open positions locally">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 14H7L6 7z" /><path d="M4 7h16M9 7V5h6v2" /></svg>
+                        </button>
+                        <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgFuturesOpenRefresh" title="Refresh FVG Demo futures open positions" aria-label="Refresh FVG Demo futures open positions">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.32 4" /><path d="M5 3v5h5" /></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="rolling-demo-table-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-open fvg-positions-table">
+                        <thead>
+                            <tr>
+                                <th>Contract</th>
+                                <th>Side</th>
+                                <th>Qty</th>
+                                <th>Entry</th>
+                                <th>Mark</th>
+                                <th>Cls</th>
+                                <th>Charges</th>
+                                <th>PnL</th>
+                                <th>Opened</th>
+                                <th>Updated</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fvgFuturesOpenPositionsBody">
+                            <tr>
+                                <td colspan="11" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section fvg-positions-section" id="fvgFuturesClosedPositions">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head fvg-positions-card-head">
+                    <h2>Futures Closed Positions</h2>
+                    <div class="rolling-demo-card-tools">
+                        <div class="rolling-demo-filters fvg-positions-filters">
+                            <div class="rolling-demo-field">
+                                <input type="datetime-local" id="txtFvgFuturesClosedFromDate" title="Filter FVG Demo closed futures from this date and time" aria-label="Filter FVG Demo closed futures from this date and time" />
+                            </div>
+                            <div class="rolling-demo-field">
+                                <input type="datetime-local" id="txtFvgFuturesClosedToDate" title="Filter FVG Demo closed futures up to this date and time" aria-label="Filter FVG Demo closed futures up to this date and time" />
+                            </div>
+                            <div class="rolling-demo-field">
+                                <div class="rolling-demo-check-wrap">
+                                    <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgFuturesClosedClearFilters" title="Clear closed-position date filters" aria-label="Clear closed-position date filters">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                                    </button>
+                                    <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgFuturesClosedClear" title="Clear all FVG Demo futures closed positions locally" aria-label="Clear all FVG Demo futures closed positions locally">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /></svg>
+                                    </button>
+                                    <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgFuturesClosedRefresh" title="Refresh FVG Demo futures closed positions" aria-label="Refresh FVG Demo futures closed positions">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="rolling-demo-table-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-closed fvg-positions-table">
+                        <thead>
+                            <tr>
+                                <th>Executed DT</th>
+                                <th>Symbol</th>
+                                <th>Side</th>
+                                <th>Lot Sz</th>
+                                <th>Qty</th>
+                                <th>Buy Price</th>
+                                <th>Sell Price</th>
+                                <th>Charges</th>
+                                <th>P &amp; L</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fvgFuturesClosedPositionsBody">
+                            <tr>
+                                <td colspan="10" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="rolling-demo-card-tools fvg-positions-pagination">
+                    <div class="rolling-live-open-signal" id="fvgFuturesClosedPositionsPageInfo">Page 0 of 0</div>
+                    <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgFuturesClosedPrevPage" title="Previous FVG Demo closed-positions page" aria-label="Previous FVG Demo closed-positions page">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+                    </button>
+                    <div class="fvg-positions-page-numbers" id="fvgFuturesClosedPageNumbers"></div>
+                    <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgFuturesClosedNextPage" title="Next FVG Demo closed-positions page" aria-label="Next FVG Demo closed-positions page">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                    </button>
+                    <div class="fvg-positions-status" id="fvgClosedPositionsStatus"></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section" id="fvgLogsSection">
+            <div class="fvg-log-grid">
+                <div class="app-panel rolling-demo-card">
+                    <div class="rolling-demo-card-head">
+                        <h2>FVG Log</h2>
+                        <div class="fvg-log-status" id="fvgLogStatus"></div>
+                        <div class="rolling-demo-card-tools">
+                            <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgDemoRefreshEvents" title="Refresh FVG log" aria-label="Refresh FVG log">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                    <path d="M21 3v6h-6" />
+                                </svg>
+                            </button>
+                            <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgDemoClearEvents" title="Delete all FVG log messages" aria-label="Delete all FVG log messages">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M3 6h18" />
+                                    <path d="M8 6V4h8v2" />
+                                    <path d="M19 6l-1 14H6L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-event-log" id="fvgDemoEventLog">
+                        <div class="rolling-demo-event-empty">No FVG messages yet.</div>
+                    </div>
+                </div>
+
+                <div class="app-panel rolling-demo-card">
+                    <div class="rolling-demo-card-head">
+                        <h2>FVG Crossover Log</h2>
+                        <div class="fvg-log-status" id="fvgCrossoverLogStatus"></div>
+                        <div class="rolling-demo-card-tools">
+                            <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgDemoRefreshCrossovers" title="Refresh FVG crossover log" aria-label="Refresh FVG crossover log">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                    <path d="M21 3v6h-6" />
+                                </svg>
+                            </button>
+                            <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgDemoClearCrossovers" title="Delete all FVG crossover messages" aria-label="Delete all FVG crossover messages">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M3 6h18" />
+                                    <path d="M8 6V4h8v2" />
+                                    <path d="M19 6l-1 14H6L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-event-log" id="fvgDemoCrossoverLog">
+                        <div class="rolling-demo-event-empty">No FVG crossover messages yet.</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script src="/js/fvg-demo.js?v=<%= vAssetVersion %>"></script>
+</body>
+</html>

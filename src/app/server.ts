@@ -21,10 +21,13 @@ import {
     renderRenkoOptionsPage,
     renderOptionsDemoPage,
     renderCalendarSpreadPage,
-    renderOptionHedgedFuturesPage
+    renderOptionHedgedFuturesPage,
+    renderFvgDemoPage,
+    renderArbitragePage
 } from "../api/controllers/strategyfo-paper-controller";
 import { renderManageTradesPage } from "../api/controllers/users-controller";
 import { buildOpenPositionsPayload, recoverRollingFuturesLtAutoTraderCycles, syncCoveredOptionsRenkoRuntimeAndMaybeAutoTrade, syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade, syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade, syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade } from "../api/controllers/rolling-futures-lt-controller";
+import { getArbitrageSnapshot } from "../services/arbitrage-scanner";
 import { loadRollingFuturesLtRuntime } from "../storage/rolling-futures-lt-runtime-store";
 import { ensureLiveTickerSymbols, getLiveMarketSnapshot } from "../strategies/rolling-options-pt-de/market-data";
 import type { RollingOptionsPtDeConfig } from "../strategies/rolling-options-pt-de/types";
@@ -153,6 +156,8 @@ async function bootstrap(): Promise<void> {
     app.get("/options-demo", requireAuthPage, requireFreshPasswordPage, renderOptionsDemoPage);
     app.get("/calendar-spread", requireAuthPage, requireFreshPasswordPage, renderCalendarSpreadPage);
     app.get("/option-hedged-futures", requireAuthPage, requireFreshPasswordPage, renderOptionHedgedFuturesPage);
+    app.get("/fvg-demo", requireAuthPage, requireFreshPasswordPage, renderFvgDemoPage);
+    app.get("/arbitrage", requireAuthPage, requireFreshPasswordPage, renderArbitragePage);
 app.get("/manage-trades", requireAuthPage,
 requireFreshPasswordPage, requireAdminPage,
 renderManageTradesPage);
@@ -178,7 +183,8 @@ renderManageTradesPage);
         try {
             const objUrl = new URL(String(req.url || ""), "http://localhost");
             const vIsStatusSocket = objUrl.pathname === "/ws/status";
-            if (!vIsStatusSocket && objUrl.pathname !== "/ws/options-demo/renko" && objUrl.pathname !== "/ws/covered-options/renko" && objUrl.pathname !== "/ws/calendar-spread/renko" && objUrl.pathname !== "/ws/calendar-spread/open-positions" && objUrl.pathname !== "/ws/option-hedged-futures/renko" && objUrl.pathname !== "/ws/option-hedged-futures/open-positions") {
+            const vIsArbitrageSocket = objUrl.pathname === "/ws/arbitrage/stream";
+            if (!vIsStatusSocket && !vIsArbitrageSocket && objUrl.pathname !== "/ws/options-demo/renko" && objUrl.pathname !== "/ws/covered-options/renko" && objUrl.pathname !== "/ws/calendar-spread/renko" && objUrl.pathname !== "/ws/calendar-spread/open-positions" && objUrl.pathname !== "/ws/option-hedged-futures/renko" && objUrl.pathname !== "/ws/option-hedged-futures/open-positions") {
                 socket.destroy();
                 return;
             }
@@ -232,6 +238,89 @@ renderManageTradesPage);
             // The "close" event always follows "error", so the counter is
             // released there to avoid double-decrementing it.
         });
+
+        if (objUrl.pathname === "/ws/arbitrage/stream") {
+            let closed = false;
+            let timerRef: NodeJS.Timeout | null = null;
+            let tickInFlight = false;
+            let tickPending = false;
+            const vHideItmRaw = String(objUrl.searchParams.get("hideItm") ?? "1").trim().toLowerCase();
+            const vHideItm = !(vHideItmRaw === "0" || vHideItmRaw === "false" || vHideItmRaw === "off" || vHideItmRaw === "no");
+            const parseBoolParam = (pName: string, pDefault: boolean): boolean => {
+                const vRaw = String(objUrl.searchParams.get(pName) ?? (pDefault ? "1" : "0")).trim().toLowerCase();
+                if (vRaw === "1" || vRaw === "true" || vRaw === "yes" || vRaw === "on") return true;
+                if (vRaw === "0" || vRaw === "false" || vRaw === "no" || vRaw === "off") return false;
+                return pDefault;
+            };
+            const vDaily = parseBoolParam("daily", true);
+            const vNextDay = parseBoolParam("nextDay", true);
+            const vWeekly = parseBoolParam("weekly", true);
+            const vNextWeek = parseBoolParam("nextWeek", true);
+            const vFresh = parseBoolParam("fresh", false);
+
+            const sendTick = async (): Promise<void> => {
+                if (closed || ws.readyState !== WebSocket.OPEN) {
+                    return;
+                }
+                try {
+                    const objSnapshot = await getArbitrageSnapshot({
+                        hideItm: vHideItm,
+                        daily: vDaily,
+                        nextDay: vNextDay,
+                        weekly: vWeekly,
+                        nextWeek: vNextWeek
+                    }, { forceRefresh: vFresh });
+                    if (closed || ws.readyState !== WebSocket.OPEN) {
+                        return;
+                    }
+                    ws.send(JSON.stringify({ type: "arbitrage_snapshot", data: objSnapshot }));
+                } catch (objError) {
+                    if (!closed && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: "arbitrage_error",
+                            message: objError instanceof Error ? objError.message : "Unable to load arbitrage snapshot."
+                        }));
+                    }
+                }
+            };
+
+            const scheduleTick = (): void => {
+                if (closed) {
+                    return;
+                }
+                if (tickInFlight) {
+                    tickPending = true;
+                    return;
+                }
+                tickInFlight = true;
+                void sendTick().finally(() => {
+                    tickInFlight = false;
+                    if (!closed && tickPending) {
+                        tickPending = false;
+                        scheduleTick();
+                    }
+                });
+            };
+
+            ws.on("close", () => {
+                closed = true;
+                if (timerRef) {
+                    clearInterval(timerRef);
+                    timerRef = null;
+                }
+            });
+            ws.on("error", () => {
+                if (timerRef) {
+                    clearInterval(timerRef);
+                    timerRef = null;
+                }
+            });
+
+            scheduleTick();
+            timerRef = setInterval(scheduleTick, 2000);
+            return;
+        }
+
         // Dedicated open-positions push streams. Each path is bound to its own
         // strategy code, so the positions streamed to Calendar Spread come only
         // from the calendar-spread partition and the positions streamed to Option
