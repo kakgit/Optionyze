@@ -256,6 +256,28 @@ export async function saveRollingFuturesLtProfile(
     return objProfile;
 }
 
+export async function listRollingFuturesLtProfilesByStrategy(
+    pStrategyCode: RollingFuturesLtStrategyCode
+): Promise<RollingFuturesLtProfileRecord[]> {
+    if (isPostgresConfigured()) {
+        const objPool = getPostgresPool();
+        const objResult = await objPool.query<RollingFuturesLtProfileRow>(`
+            SELECT user_id, strategy_code, selected_api_profile_id, ui_state_json, connection_status_json, updated_at
+            FROM optionyze_rolling_futures_lt_profiles
+            WHERE strategy_code = $1
+            ORDER BY updated_at DESC, user_id ASC
+        `, [pStrategyCode]);
+        return objResult.rows
+            .map(mapProfileRow)
+            .filter((pRow): pRow is RollingFuturesLtProfileRecord => Boolean(pRow));
+    }
+
+    const arrRows = await loadAllProfilesJson();
+    return arrRows
+        .filter((objRow) => objRow.strategyCode === pStrategyCode)
+        .sort((pLeft, pRight) => String(pRight.updatedAt || "").localeCompare(String(pLeft.updatedAt || "")));
+}
+
 export async function listRollingFuturesLtImportedPositions(
     pUserId: string,
     pStrategyCode: RollingFuturesLtStrategyCode,

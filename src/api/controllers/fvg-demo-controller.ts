@@ -19,6 +19,7 @@ import {
     deleteRollingFuturesLtImportedPosition,
     getDefaultRollingFuturesLtProfile,
     listRollingFuturesLtImportedPositions,
+    listRollingFuturesLtProfilesByStrategy,
     loadRollingFuturesLtProfile,
     replaceRollingFuturesLtImportedPositions,
     saveRollingFuturesLtProfile,
@@ -40,6 +41,23 @@ import {
 const FVG_STRATEGY_CODE = "fvg-demo";
 const FVG_CROSSOVER_STRATEGY_CODE = "fvg-demo-crossover";
 const FVG_SYMBOL = "BTCUSD";
+
+let gFvgBackgroundScanInFlight = false;
+
+function getFvgScanIntervalSeconds(pTimeframe: FvgTimeframe): number {
+    switch (pTimeframe) {
+        case "1m": return 15;
+        case "2m": return 20;
+        case "3m": return 25;
+        case "5m": return 30;
+        case "15m": return 30;
+        case "30m": return 45;
+        case "1h": return 60;
+        case "2h": return 60;
+        case "4h": return 60;
+        default: return 30;
+    }
+}
 
 type FvgLogType = "fvg" | "crossover";
 
@@ -195,8 +213,31 @@ function normalizeSwingSnapshot(pValue: unknown, pTimeframe: FvgTimeframe): Swin
     };
 }
 
-async function readFvgDemoState(pReq: Request): Promise<FvgDemoState> {
-    const vUserId = getAccountId(pReq);
+const gFvgScanLocks = new Map<string, Promise<unknown>>();
+
+async function withFvgUserLock<T>(pUserId: string, pWork: () => Promise<T>): Promise<T> {
+    const vKey = String(pUserId || "").trim() || "demo-paper";
+    const vPrevious = gFvgScanLocks.get(vKey) || Promise.resolve();
+    let fnRelease!: () => void;
+    const vCurrent = new Promise<void>((pResolve) => {
+        fnRelease = pResolve;
+    });
+    const vTail = vPrevious.then(() => vCurrent, () => vCurrent);
+    gFvgScanLocks.set(vKey, vTail);
+    await vPrevious.catch(() => undefined);
+    try {
+        return await pWork();
+    }
+    finally {
+        fnRelease();
+        if (gFvgScanLocks.get(vKey) === vTail) {
+            gFvgScanLocks.delete(vKey);
+        }
+    }
+}
+
+async function readFvgDemoStateByUserId(pUserId: string): Promise<FvgDemoState> {
+    const vUserId = String(pUserId || "").trim() || "demo-paper";
     const objProfile = await loadRollingFuturesLtProfile(vUserId, FVG_STRATEGY_CODE) || getDefaultRollingFuturesLtProfile(vUserId, FVG_STRATEGY_CODE);
     const objUiState = (objProfile.uiState && typeof objProfile.uiState === "object" ? objProfile.uiState : {}) as Record<string, unknown>;
     const vEnabledRaw = objUiState.autoTraderEnabled;
@@ -212,6 +253,10 @@ async function readFvgDemoState(pReq: Request): Promise<FvgDemoState> {
         lastLoggedCrossoverKey: String(objUiState.lastLoggedCrossoverKey || "").trim(),
         profile: objProfile
     };
+}
+
+async function readFvgDemoState(pReq: Request): Promise<FvgDemoState> {
+    return readFvgDemoStateByUserId(getAccountId(pReq));
 }
 
 function formatMoney(pValue: number): string {
@@ -525,15 +570,11 @@ export async function saveFvgDemoSettings(pReq: Request, pRes: Response): Promis
     }
 }
 
-export async function getFvgDemoLatest(pReq: Request, pRes: Response): Promise<void> {
-    try {
-        const objState = await readFvgDemoState(pReq);
+async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<string, unknown>> {
+    return withFvgUserLock(pState.userId, async () => {
+        const objState = await readFvgDemoStateByUserId(pState.userId);
         if (!objState.autoTraderEnabled) {
-            pRes.json({
-                status: "success",
-                data: buildFvgPayload(objState)
-            });
-            return;
+            return buildFvgPayload(objState);
         }
 
         const vSeconds = getFvgTimeframeSeconds(objState.timeframe);
@@ -591,15 +632,71 @@ export async function getFvgDemoLatest(pReq: Request, pRes: Response): Promise<v
             uiState: objUiState
         });
 
+        return buildFvgPayload({
+            ...objState,
+            autoTraderEnabled: true,
+            snapshot: objSnapshot,
+            swingSnapshot: objSwingSnapshot,
+            recentCandles: arrPersistedCandles
+        });
+    });
+}
+
+export async function runFvgDemoScanForUser(pUserId: string): Promise<Record<string, unknown>> {
+    const objState = await readFvgDemoStateByUserId(pUserId);
+    return runFvgDemoScanForState(objState);
+}
+
+export async function syncFvgDemoBackgroundScans(): Promise<void> {
+    if (gFvgBackgroundScanInFlight) {
+        return;
+    }
+    gFvgBackgroundScanInFlight = true;
+    try {
+        const arrProfiles = await listRollingFuturesLtProfilesByStrategy(FVG_STRATEGY_CODE);
+        const vNowSec = Math.floor(Date.now() / 1000);
+        for (const objProfile of arrProfiles) {
+            const objUiState = (objProfile.uiState && typeof objProfile.uiState === "object" ? objProfile.uiState : {}) as Record<string, unknown>;
+            const bEnabled = objUiState.autoTraderEnabled === true || String(objUiState.autoTraderEnabled || "").trim().toLowerCase() === "true";
+            if (!bEnabled) {
+                continue;
+            }
+            const vTimeframe = normalizeFvgTimeframe(objUiState.timeframe);
+            const objSnapshot = normalizeSnapshot(objUiState.lastFvgSnapshot, vTimeframe);
+            const vLastScanSec = Number(objSnapshot?.scannedAt || 0);
+            const vIntervalSec = getFvgScanIntervalSeconds(vTimeframe);
+            if (vLastScanSec > 0 && (vNowSec - vLastScanSec) < vIntervalSec) {
+                continue;
+            }
+            try {
+                await runFvgDemoScanForUser(objProfile.userId);
+            }
+            catch (objError) {
+                console.error(`[fvg-demo] background scan failed for ${objProfile.userId}:`, getErrorMessage(objError, "Unknown error"));
+            }
+        }
+    }
+    finally {
+        gFvgBackgroundScanInFlight = false;
+    }
+}
+
+export async function getFvgDemoLatest(pReq: Request, pRes: Response): Promise<void> {
+    try {
+        const vUserId = getAccountId(pReq);
+        const objState = await readFvgDemoStateByUserId(vUserId);
+        if (!objState.autoTraderEnabled) {
+            pRes.json({
+                status: "success",
+                data: buildFvgPayload(objState)
+            });
+            return;
+        }
+
+        const objPayload = await runFvgDemoScanForState(objState);
         pRes.json({
             status: "success",
-            data: buildFvgPayload({
-                ...objState,
-                autoTraderEnabled: true,
-                snapshot: objSnapshot,
-                swingSnapshot: objSwingSnapshot,
-                recentCandles: arrPersistedCandles
-            })
+            data: objPayload
         });
     }
     catch (objError) {
