@@ -6,12 +6,20 @@
     var timeframe = body.getAttribute("data-fvg-timeframe") || "5m";
     var tpMultiple = Number(body.getAttribute("data-fvg-tp-multiple") || 2) === 3 ? 3 : 2;
     var startQty = Math.max(1, Math.floor(Number(body.getAttribute("data-fvg-start-qty") || 1) || 1));
+    var vInitialMinPoints = Math.floor(Number(body.getAttribute("data-fvg-min-points")));
+    var minFvgPoints = Number.isFinite(vInitialMinPoints) && vInitialMinPoints >= 0 ? Math.min(1000000, vInitialMinPoints) : 30;
+    var vInitialMaxPoints = Math.floor(Number(body.getAttribute("data-fvg-max-points")));
+    var maxFvgPoints = Number.isFinite(vInitialMaxPoints) && vInitialMaxPoints >= 0 ? Math.min(1000000, vInitialMaxPoints) : 60;
+    var tradeSideMode = body.getAttribute("data-fvg-trade-side") === "opposite" ? "opposite" : "same";
 
     var autoTraderButton = document.getElementById("btnRollingFuturesDemoAutoTrader");
     var collapseButton = document.getElementById("btnManualSettingsCollapse");
     var manualSettingsBody = document.getElementById("rollingManualSettingsBody");
     var timeframeSelect = document.getElementById("ddlFvgTimeframe");
     var startQtyInput = document.getElementById("txtFvgStartQty");
+    var minFvgPointsInput = document.getElementById("txtFvgMinPoints");
+    var maxFvgPointsInput = document.getElementById("txtFvgMaxPoints");
+    var tradeSideSelect = document.getElementById("ddlFvgTradeSide");
     var tpMultipleSelect = document.getElementById("ddlFvgTpMultiple");
     var bidAskStatus = document.getElementById("fvgBidAskStatus");
     var pageStatus = document.getElementById("fvgPageStatus");
@@ -50,6 +58,17 @@
     var closedPageInfo = document.getElementById("fvgFuturesClosedPositionsPageInfo");
     var closedPageNumbers = document.getElementById("fvgFuturesClosedPageNumbers");
 
+    var qtyEditOverlay = document.getElementById("fvgQtyEditOverlay");
+    var qtyEditModal = document.getElementById("fvgQtyEditModal");
+    var qtyEditTitle = document.getElementById("fvgQtyEditTitle");
+    var qtyEditHint = document.getElementById("fvgQtyEditHint");
+    var qtyEditStatus = document.getElementById("fvgQtyEditStatus");
+    var qtyEditInput = document.getElementById("txtFvgQtyEditQty");
+    var qtyEditSaveButton = document.getElementById("btnFvgQtyEditSave");
+    var qtyEditCloseButton = document.getElementById("btnFvgQtyEditClose");
+    var qtyEditCancelButton = document.getElementById("btnFvgQtyEditCancel");
+    var qtyEditContext = null;
+
     var priceEl = document.querySelector("#fvgBtcTicker [data-pos-trg-ticker-price]");
     var tickerStatusEl = document.querySelector("#fvgBtcTicker [data-pos-trg-ticker-vs]");
 
@@ -65,6 +84,10 @@
     var closedPositions = [];
     var closedPositionsPage = 1;
     var closedPositionsPageSize = 10;
+
+    var lastOpenPositionSignature = null;
+    var lastClosedPositionSignature = null;
+    var positionSyncInFlight = false;
 
     function setPageStatus(pText) {
         if (pageStatus) { pageStatus.textContent = pText; }
@@ -139,8 +162,28 @@
         return '<span class="fvg-pnl-value ' + vClass + '">' + escapeHtml((vPnl > 0 ? "+" : "") + vPnl.toFixed(2)) + '</span>';
     }
 
+    function renderLabeledValue(pLabel, pValue) {
+        return '<span class="fvg-cell-label">' + escapeHtml(pLabel) + '</span>' + escapeHtml(pValue);
+    }
+
+    function renderLabeledPnl(pLabel, pValue) {
+        return '<span class="fvg-cell-label">' + escapeHtml(pLabel) + '</span>' + renderPositionPnl(pValue);
+    }
+
+    function getRowBrokerage(pRow) {
+        var objRow = pRow && typeof pRow === "object" ? pRow : {};
+        var vBrokerage = objRow.brokerage !== undefined && objRow.brokerage !== null
+            ? objRow.brokerage
+            : objRow.charges;
+        return Number.isFinite(Number(vBrokerage)) ? Number(vBrokerage) : 0;
+    }
+
     function getPositionLotSize(pContractName) {
         return String(pContractName || "").toUpperCase().indexOf("ETH") >= 0 ? 0.01 : 0.001;
+    }
+
+    function fmtPriceOrDash(pValue) {
+        return pValue === null || pValue === undefined || pValue === "" ? "-" : escapeHtml(fmtNumber(pValue, 2));
     }
 
     function renderOpenPositions(pRows) {
@@ -150,10 +193,10 @@
                 - new Date(String(pLeft && (pLeft.openedAt || pLeft.updatedAt) || "")).getTime();
         });
         if (!arrRows.length) {
-            openPositionsBody.innerHTML = '<tr><td colspan="13" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td></tr>';
+            openPositionsBody.innerHTML = '<tr><td colspan="7" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td></tr>';
             return;
         }
-        var vTotalCharges = arrRows.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.charges || 0); }, 0);
+        var vTotalBrokerage = arrRows.reduce(function (pSum, pRow) { return pSum + getRowBrokerage(pRow); }, 0);
         var bHasPnl = arrRows.some(function (pRow) { return Number.isFinite(Number(pRow && pRow.pnl)); });
         var vTotalPnl = bHasPnl ? arrRows.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.pnl || 0); }, 0) : null;
         openPositionsBody.innerHTML = arrRows.map(function (pRow) {
@@ -166,25 +209,32 @@
                 + '<td>' + escapeHtml(objRow.contractName || "-") + '</td>'
                 + '<td>' + renderPositionSide(objRow.side) + '</td>'
                 + '<td>' + escapeHtml(fmtNumber(objRow.qty, 0)) + '</td>'
-                + '<td>' + escapeHtml(fmtNumber(objRow.entryPrice, 2)) + '</td>'
-                + '<td>' + (objRow.slPrice === null || objRow.slPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.slPrice, 2))) + '</td>'
-                + '<td>' + (objRow.tpPrice === null || objRow.tpPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.tpPrice, 2))) + '</td>'
-                + '<td>' + escapeHtml(fmtNumber(vMark, 2)) + '</td>'
-                + '<td>-</td>'
-                + '<td>' + escapeHtml(fmtNumber(objRow.charges, 4)) + '</td>'
-                + '<td>' + renderPositionPnl(objRow.pnl) + '</td>'
-                + '<td>' + escapeHtml(formatIstEventTime(objRow.openedAt)) + '</td>'
-                + '<td>' + escapeHtml(formatIstEventTime(objRow.updatedAt)) + '</td>'
-                + '<td><div class="rolling-demo-table-actions">'
+                + '<td>' + fmtPriceOrDash(objRow.entryPrice) + '</td>'
+                + '<td>' + fmtPriceOrDash(objRow.slPrice) + '</td>'
+                + '<td>' + fmtPriceOrDash(objRow.tpPrice) + '</td>'
+                + '<td>' + fmtPriceOrDash(vMark) + '</td>'
+                + '</tr>'
+                + '<tr class="fvg-detail-row">'
+                + '<td colspan="7"><div class="fvg-detail-items">'
+                + renderLabeledValue("Cls", "-")
+                + renderLabeledValue("Brokerage", fmtNumber(getRowBrokerage(objRow), 4))
+                + renderLabeledPnl("PnL", objRow.pnl)
+                + renderLabeledValue("Opened", formatIstEventTime(objRow.openedAt))
+                + renderLabeledValue("Updated", formatIstEventTime(objRow.updatedAt))
+                + '<span class="fvg-detail-actions"><div class="rolling-demo-table-actions">'
+                + '<button class="rolling-demo-icon-btn primary fvg-edit-open-position" type="button" data-import-id="' + escapeHtml(vImportId) + '" data-qty="' + escapeHtml(fmtNumber(objRow.qty, 0)) + '" title="Edit quantity" aria-label="Edit open position quantity">'
+                + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>'
+                + '</button>'
                 + '<button class="rolling-demo-icon-btn warn fvg-delete-open-position" type="button" data-import-id="' + escapeHtml(vImportId) + '" title="Remove this FVG Demo futures position locally" aria-label="Remove this FVG Demo futures position locally">'
                 + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>'
-                + '</button></div></td>'
+                + '</button></div></span>'
+                + '</div></td>'
                 + '</tr>';
         }).join("") + '<tr class="rolling-demo-total-row">'
-            + '<td colspan="8">Total</td>'
-            + '<td class="rolling-demo-total-value">' + escapeHtml(fmtNumber(vTotalCharges, 4)) + '</td>'
-            + '<td class="rolling-demo-total-value">' + renderPositionPnl(vTotalPnl) + '</td>'
-            + '<td colspan="3">-</td>'
+            + '<td colspan="7" class="fvg-total-summary">'
+            + renderLabeledValue("Total Brokerage", fmtNumber(vTotalBrokerage, 4))
+            + renderLabeledPnl("Total PnL", vTotalPnl)
+            + '</td>'
             + '</tr>';
     }
 
@@ -193,7 +243,7 @@
         var vTotalPages = Math.max(1, Math.ceil(closedPositions.length / closedPositionsPageSize));
         closedPositionsPage = Math.min(Math.max(1, closedPositionsPage), vTotalPages);
         if (!closedPositions.length) {
-            closedPositionsBody.innerHTML = '<tr><td colspan="10" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td></tr>';
+            closedPositionsBody.innerHTML = '<tr><td colspan="7" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td></tr>';
             if (closedPageInfo) { closedPageInfo.textContent = "Page 0 of 0"; }
             if (closedPageNumbers) { closedPageNumbers.innerHTML = ""; }
             return;
@@ -211,26 +261,35 @@
                 + '<td>' + escapeHtml(formatIstEventTime(objRow.endAt || objRow.startAt)) + vExitBadge + '</td>'
                 + '<td>' + escapeHtml(objRow.symbol || "-") + '</td>'
                 + '<td>' + renderPositionSide(objRow.side) + '</td>'
-                + '<td>' + escapeHtml(fmtNumber(getPositionLotSize(objRow.symbol), 3)) + '</td>'
                 + '<td>' + escapeHtml(fmtNumber(objRow.qty, 0)) + '</td>'
-                + '<td>' + (objRow.buyPrice === null || objRow.buyPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.buyPrice, 2))) + '</td>'
-                + '<td>' + (objRow.sellPrice === null || objRow.sellPrice === undefined ? "-" : escapeHtml(fmtNumber(objRow.sellPrice, 2))) + '</td>'
-                + '<td>' + escapeHtml(fmtNumber(objRow.charges, 2)) + '</td>'
+                + '<td>' + fmtPriceOrDash(objRow.buyPrice) + '</td>'
+                + '<td>' + fmtPriceOrDash(objRow.sellPrice) + '</td>'
                 + '<td>' + renderPositionPnl(objRow.pnl) + '</td>'
-                + '<td><div class="rolling-demo-table-actions">'
+                + '</tr>'
+                + '<tr class="fvg-detail-row">'
+                + '<td colspan="7"><div class="fvg-detail-items">'
+                + renderLabeledValue("Lot Sz", fmtNumber(getPositionLotSize(objRow.symbol), 3))
+                + renderLabeledValue("SL", fmtPriceOrDash(objRow.slPrice))
+                + renderLabeledValue("TP", fmtPriceOrDash(objRow.tpPrice))
+                + renderLabeledValue("Brokerage", fmtNumber(getRowBrokerage(objRow), 4))
+                + '<span class="fvg-detail-actions"><div class="rolling-demo-table-actions">'
+                + '<button class="rolling-demo-icon-btn primary fvg-edit-closed-position" type="button" data-close-id="' + escapeHtml(vCloseId) + '" data-qty="' + escapeHtml(fmtNumber(objRow.qty, 0)) + '" title="Edit quantity" aria-label="Edit closed position quantity">'
+                + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>'
+                + '</button>'
                 + '<button class="rolling-demo-icon-btn warn fvg-delete-closed-position" type="button" data-close-id="' + escapeHtml(vCloseId) + '" title="Delete this closed position permanently" aria-label="Delete this closed position permanently">'
                 + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>'
-                + '</button></div></td>'
+                + '</button></div></span>'
+                + '</div></td>'
                 + '</tr>';
         }).join("");
-        var vTotalCharges = closedPositions.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.charges || 0); }, 0);
+        var vTotalBrokerage = closedPositions.reduce(function (pSum, pRow) { return pSum + getRowBrokerage(pRow); }, 0);
         var bHasPnl = closedPositions.some(function (pRow) { return Number.isFinite(Number(pRow && pRow.pnl)); });
         var vTotalPnl = bHasPnl ? closedPositions.reduce(function (pSum, pRow) { return pSum + Number(pRow && pRow.pnl || 0); }, 0) : null;
         closedPositionsBody.innerHTML += '<tr class="rolling-demo-total-row">'
-            + '<td colspan="7">Total</td>'
-            + '<td class="rolling-demo-total-value">' + escapeHtml(fmtNumber(vTotalCharges, 2)) + '</td>'
-            + '<td class="rolling-demo-total-value">' + renderPositionPnl(vTotalPnl) + '</td>'
-            + '<td>-</td>'
+            + '<td colspan="7" class="fvg-total-summary">'
+            + renderLabeledValue("Total Brokerage", fmtNumber(vTotalBrokerage, 4))
+            + renderLabeledPnl("Total PnL", vTotalPnl)
+            + '</td>'
             + '</tr>';
         if (closedPageInfo) {
             closedPageInfo.textContent = "Page " + closedPositionsPage + " of " + vTotalPages + " | " + closedPositions.length + " records";
@@ -408,6 +467,25 @@
             startQty = Math.min(1000, vQty);
             if (startQtyInput) { startQtyInput.value = String(startQty); }
         }
+        if (pData.paperTradeMinFvgPoints !== undefined && pData.paperTradeMinFvgPoints !== null) {
+            var vMinPoints = Math.floor(Number(pData.paperTradeMinFvgPoints));
+            if (Number.isFinite(vMinPoints) && vMinPoints >= 0) {
+                minFvgPoints = Math.min(1000000, vMinPoints);
+                if (minFvgPointsInput) { minFvgPointsInput.value = String(minFvgPoints); }
+            }
+        }
+        if (pData.paperTradeMaxFvgPoints !== undefined && pData.paperTradeMaxFvgPoints !== null) {
+            var vMaxPoints = Math.floor(Number(pData.paperTradeMaxFvgPoints));
+            if (Number.isFinite(vMaxPoints) && vMaxPoints >= 0) {
+                maxFvgPoints = Math.min(1000000, vMaxPoints);
+                if (maxFvgPointsInput) { maxFvgPointsInput.value = String(maxFvgPoints); }
+            }
+        }
+        if (pData.paperTradeSideMode !== undefined && pData.paperTradeSideMode !== null) {
+            var vModeText = String(pData.paperTradeSideMode).trim().toLowerCase().replace(/[\s_-]+/g, "");
+            tradeSideMode = (vModeText === "opposite" || vModeText === "opp" || vModeText === "oppside") ? "opposite" : "same";
+            if (tradeSideSelect) { tradeSideSelect.value = tradeSideMode; }
+        }
     }
 
     function renderPayload(pPayload) {
@@ -467,6 +545,7 @@
             }
             renderOpenPositions(objJson.data && objJson.data.positions);
             if (pShowStatus) { setPositionStatus(openPositionsStatus, "Futures open positions refreshed."); }
+            void checkPositionSync(false);
         }
         catch (objError) {
             setPositionStatus(openPositionsStatus, objError instanceof Error ? objError.message : "Unable to load FVG Demo futures open positions.", true);
@@ -491,9 +570,35 @@
             closedPositionsPage = 1;
             renderClosedPositions(objJson.data && objJson.data.positions);
             if (pShowStatus) { setPositionStatus(closedPositionsStatus, "Futures closed positions refreshed."); }
+            void checkPositionSync(false);
         }
         catch (objError) {
             setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to load FVG Demo futures closed positions.", true);
+        }
+    }
+
+    async function checkPositionSync(pTriggerReload) {
+        if (positionSyncInFlight) { return; }
+        positionSyncInFlight = true;
+        try {
+            var objResponse = await fetch("/api/fvg-demo/position-sync", { credentials: "same-origin" });
+            var objJson = await readJson(objResponse);
+            if (!objResponse.ok || objJson.status !== "success") { return; }
+            var objData = objJson.data || {};
+            var vOpenSignature = String(objData.openSignature || "");
+            var vClosedSignature = String(objData.closedSignature || "");
+            var bShouldTrigger = pTriggerReload !== false;
+            var bRefreshOpen = bShouldTrigger && lastOpenPositionSignature !== null && lastOpenPositionSignature !== vOpenSignature;
+            var bRefreshClosed = bShouldTrigger && lastClosedPositionSignature !== null && lastClosedPositionSignature !== vClosedSignature;
+            lastOpenPositionSignature = vOpenSignature;
+            lastClosedPositionSignature = vClosedSignature;
+            if (bRefreshOpen) { void loadOpenPositions(true); }
+            if (bRefreshClosed) { void loadClosedPositions(true); }
+        }
+        catch (_error) {
+        }
+        finally {
+            positionSyncInFlight = false;
         }
     }
 
@@ -630,6 +735,7 @@
             renderPayload(objJson.data || {});
             void loadLogEvents("fvg", false);
             void loadLogEvents("crossover", false);
+            void checkPositionSync(true);
         }
         catch (objError) {
             if (objError && objError.name === "AbortError") { return; }
@@ -669,7 +775,10 @@
                 var objData = await saveSettings({
                     autoTraderEnabled: bNext,
                     startQty: startQty,
-                    paperTradeTpMultiple: tpMultiple
+                    paperTradeTpMultiple: tpMultiple,
+                    minFvgPoints: minFvgPoints,
+                    maxFvgPoints: maxFvgPoints,
+                    paperTradeSideMode: tradeSideMode
                 });
                 autoTraderEnabled = bNext;
                 syncPaperTradeSettings(objData);
@@ -704,7 +813,10 @@
                 var objData = await saveSettings({
                     timeframe: vNext,
                     startQty: startQty,
-                    paperTradeTpMultiple: tpMultiple
+                    paperTradeTpMultiple: tpMultiple,
+                    minFvgPoints: minFvgPoints,
+                    maxFvgPoints: maxFvgPoints,
+                    paperTradeSideMode: tradeSideMode
                 });
                 timeframe = vNext;
                 syncPaperTradeSettings(objData);
@@ -739,19 +851,35 @@
         }
         vQty = Math.min(1000, vQty);
         var vTp = Number(tpMultipleSelect ? tpMultipleSelect.value : tpMultiple) === 3 ? 3 : 2;
+        var vSide = tradeSideSelect && tradeSideSelect.value === "opposite" ? "opposite" : "same";
+        var vMinPointsRaw = minFvgPointsInput ? minFvgPointsInput.value : minFvgPoints;
+        var vMinPoints = Math.floor(Number(vMinPointsRaw));
+        if (!Number.isFinite(vMinPoints) || vMinPoints < 0) {
+            vMinPoints = minFvgPoints;
+        }
+        vMinPoints = Math.min(1000000, vMinPoints);
+        var vMaxPointsRaw = maxFvgPointsInput ? maxFvgPointsInput.value : maxFvgPoints;
+        var vMaxPoints = Math.floor(Number(vMaxPointsRaw));
+        if (!Number.isFinite(vMaxPoints) || vMaxPoints < 0) {
+            vMaxPoints = maxFvgPoints;
+        }
+        vMaxPoints = Math.min(1000000, vMaxPoints);
         try {
-            var objData = await saveSettings({ startQty: vQty, paperTradeTpMultiple: vTp });
+            var objData = await saveSettings({ startQty: vQty, paperTradeTpMultiple: vTp, minFvgPoints: vMinPoints, maxFvgPoints: vMaxPoints, paperTradeSideMode: vSide });
             syncPaperTradeSettings(objData);
-            setPageStatus("Paper Trade saved — TP " + tpMultiple + "X · Start Qty " + startQty + ".");
+            setPageStatus("Paper Trade saved — TP " + tpMultiple + "X · Start Qty " + startQty + " · FVG Points " + minFvgPoints + "–" + maxFvgPoints + " · Trade Side " + (tradeSideMode === "opposite" ? "Opp Side" : "Same Side") + ".");
             void loadOpenPositions(false);
         }
         catch (objError) {
-            syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty });
+            syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode });
             setPageStatus("Unable to save paper trade settings: " + (objError instanceof Error ? objError.message : "Unknown error"));
         }
     }
 
     tpMultipleSelect?.addEventListener("change", function () {
+        void savePaperTradeSettings();
+    });
+    tradeSideSelect?.addEventListener("change", function () {
         void savePaperTradeSettings();
     });
     startQtyInput?.addEventListener("change", function () {
@@ -761,6 +889,24 @@
         if (objEvent.key === "Enter") {
             objEvent.preventDefault();
             if (startQtyInput instanceof HTMLInputElement) { startQtyInput.blur(); }
+        }
+    });
+    minFvgPointsInput?.addEventListener("change", function () {
+        void savePaperTradeSettings();
+    });
+    minFvgPointsInput?.addEventListener("keydown", function (objEvent) {
+        if (objEvent.key === "Enter") {
+            objEvent.preventDefault();
+            if (minFvgPointsInput instanceof HTMLInputElement) { minFvgPointsInput.blur(); }
+        }
+    });
+    maxFvgPointsInput?.addEventListener("change", function () {
+        void savePaperTradeSettings();
+    });
+    maxFvgPointsInput?.addEventListener("keydown", function (objEvent) {
+        if (objEvent.key === "Enter") {
+            objEvent.preventDefault();
+            if (maxFvgPointsInput instanceof HTMLInputElement) { maxFvgPointsInput.blur(); }
         }
     });
 
@@ -810,12 +956,18 @@
         void postJson("/api/fvg-demo/open-positions/clear", {}).then(function (objJson) {
             renderOpenPositions([]);
             setPositionStatus(openPositionsStatus, objJson.message || "Futures open positions cleared locally.");
+            void checkPositionSync(false);
         }).catch(function (objError) {
             setPositionStatus(openPositionsStatus, objError instanceof Error ? objError.message : "Unable to clear futures open positions.", true);
         });
     });
     openPositionsBody?.addEventListener("click", function (objEvent) {
         var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+        var objEditButton = objTarget ? objTarget.closest(".fvg-edit-open-position") : null;
+        if (objEditButton instanceof HTMLButtonElement) {
+            openQtyEditModal("open", String(objEditButton.dataset.importId || "").trim(), objEditButton.dataset.qty);
+            return;
+        }
         var objDeleteButton = objTarget ? objTarget.closest(".fvg-delete-open-position") : null;
         if (!(objDeleteButton instanceof HTMLButtonElement)) { return; }
         var vImportId = String(objDeleteButton.dataset.importId || "").trim();
@@ -847,6 +999,7 @@
         void postJson("/api/fvg-demo/closed-positions/clear", {}).then(function (objJson) {
             renderClosedPositions([]);
             setPositionStatus(closedPositionsStatus, objJson.message || "Futures closed positions cleared locally.");
+            void checkPositionSync(false);
         }).catch(function (objError) {
             setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to clear futures closed positions.", true);
         });
@@ -873,6 +1026,11 @@
     });
     closedPositionsBody?.addEventListener("click", function (objEvent) {
         var objTarget = objEvent.target instanceof Element ? objEvent.target : null;
+        var objEditButton = objTarget ? objTarget.closest(".fvg-edit-closed-position") : null;
+        if (objEditButton instanceof HTMLButtonElement) {
+            openQtyEditModal("closed", String(objEditButton.dataset.closeId || "").trim(), objEditButton.dataset.qty);
+            return;
+        }
         var objDeleteButton = objTarget ? objTarget.closest(".fvg-delete-closed-position") : null;
         if (!(objDeleteButton instanceof HTMLButtonElement)) { return; }
         var vCloseId = String(objDeleteButton.dataset.closeId || "").trim();
@@ -885,6 +1043,86 @@
         }).catch(function (objError) {
             setPositionStatus(closedPositionsStatus, objError instanceof Error ? objError.message : "Unable to delete closed position.", true);
         });
+    });
+
+    function openQtyEditModal(pType, pId, pCurrentQty) {
+        if (!qtyEditModal || !pId) { return; }
+        qtyEditContext = { type: pType, id: pId };
+        if (qtyEditTitle) {
+            qtyEditTitle.textContent = pType === "open" ? "Edit Open Position Qty" : "Edit Closed Position Qty";
+        }
+        if (qtyEditHint) {
+            qtyEditHint.textContent = "Brokerage and P&L will be recalculated when saved.";
+        }
+        if (qtyEditStatus) { qtyEditStatus.textContent = ""; }
+        if (qtyEditInput) { qtyEditInput.value = String(pCurrentQty || "1"); }
+        qtyEditOverlay?.classList.add("show");
+        qtyEditOverlay?.setAttribute("aria-hidden", "false");
+        qtyEditModal.classList.add("show");
+        qtyEditModal.setAttribute("aria-hidden", "false");
+        if (qtyEditInput instanceof HTMLInputElement) { qtyEditInput.focus(); qtyEditInput.select(); }
+    }
+
+    function closeQtyEditModal() {
+        qtyEditContext = null;
+        qtyEditOverlay?.classList.remove("show");
+        qtyEditOverlay?.setAttribute("aria-hidden", "true");
+        qtyEditModal?.classList.remove("show");
+        qtyEditModal?.setAttribute("aria-hidden", "true");
+        if (qtyEditStatus) { qtyEditStatus.textContent = ""; }
+    }
+
+    async function saveQtyEdit() {
+        if (!qtyEditContext) { return; }
+        var vQty = Math.floor(Number(qtyEditInput ? qtyEditInput.value : 0));
+        if (!Number.isFinite(vQty) || vQty < 1 || vQty > 100000) {
+            if (qtyEditStatus) { qtyEditStatus.textContent = "Enter a whole quantity between 1 and 100000."; }
+            return;
+        }
+        var objContext = qtyEditContext;
+        var vUrl = objContext.type === "open"
+            ? "/api/fvg-demo/open-positions/edit"
+            : "/api/fvg-demo/closed-positions/edit";
+        var objBody = objContext.type === "open"
+            ? { importId: objContext.id, qty: vQty }
+            : { closeId: objContext.id, qty: vQty };
+        if (qtyEditSaveButton instanceof HTMLButtonElement) { qtyEditSaveButton.disabled = true; }
+        try {
+            var objJson = await postJson(vUrl, objBody);
+            closeQtyEditModal();
+            var vMessage = objJson.message || "Quantity updated; brokerage and P&L recalculated.";
+            setPositionStatus(objContext.type === "open" ? openPositionsStatus : closedPositionsStatus, vMessage);
+            void loadOpenPositions(false);
+            void loadClosedPositions(false);
+        }
+        catch (objError) {
+            if (qtyEditStatus) {
+                qtyEditStatus.textContent = objError instanceof Error ? objError.message : "Unable to save quantity.";
+            }
+        }
+        finally {
+            if (qtyEditSaveButton instanceof HTMLButtonElement) { qtyEditSaveButton.disabled = false; }
+        }
+    }
+
+    qtyEditOverlay?.addEventListener("click", closeQtyEditModal);
+    qtyEditCloseButton?.addEventListener("click", closeQtyEditModal);
+    qtyEditCancelButton?.addEventListener("click", closeQtyEditModal);
+    qtyEditSaveButton?.addEventListener("click", function () { void saveQtyEdit(); });
+    qtyEditInput?.addEventListener("keydown", function (objEvent) {
+        if (objEvent.key === "Enter") {
+            objEvent.preventDefault();
+            void saveQtyEdit();
+        }
+        else if (objEvent.key === "Escape") {
+            objEvent.preventDefault();
+            closeQtyEditModal();
+        }
+    });
+    document.addEventListener("keydown", function (objEvent) {
+        if (objEvent.key === "Escape" && qtyEditModal?.classList.contains("show")) {
+            closeQtyEditModal();
+        }
     });
 
     if (collapseButton) {
@@ -901,11 +1139,12 @@
 
     setAutoTraderUi(autoTraderEnabled);
     if (timeframeSelect) { timeframeSelect.value = timeframe; }
-    syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty });
+    syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode });
     void loadLogEvents("fvg", false);
     void loadLogEvents("crossover", false);
     void loadOpenPositions(false);
     void loadClosedPositions(false);
+    setInterval(function () { void checkPositionSync(true); }, 3000);
     if (autoTraderEnabled) {
         connectTicker();
         startFvgScanning();

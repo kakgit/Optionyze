@@ -79,10 +79,86 @@
         }
         .fvg-positions-pagination { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
         .fvg-positions-page-numbers { display:flex; flex-wrap:wrap; gap:6px; }
-        .fvg-positions-table th,
-        .fvg-positions-table td { white-space:nowrap; }
+        .fvg-positions-wrap { overflow:hidden; scrollbar-gutter:auto; }
+        .fvg-two-row-table { min-width:0; width:100%; table-layout:fixed; }
+        .fvg-two-row-table th,
+        .fvg-two-row-table td {
+            padding:8px 6px;
+            font-size:.8rem;
+            white-space:normal;
+            overflow-wrap:anywhere;
+            font-variant-numeric:tabular-nums;
+        }
+        .fvg-two-row-table thead th { line-height:1.25; }
+        .fvg-two-row-table.rolling-demo-table-open thead th:nth-child(2),
+        .fvg-two-row-table.rolling-demo-table-open thead th:nth-child(3),
+        .fvg-two-row-table.rolling-demo-table-open thead th:nth-child(4),
+        .fvg-two-row-table.rolling-demo-table-open tbody tr:not(.fvg-detail-row):not(.rolling-demo-total-row) td:nth-child(2),
+        .fvg-two-row-table.rolling-demo-table-open tbody tr:not(.fvg-detail-row):not(.rolling-demo-total-row) td:nth-child(3),
+        .fvg-two-row-table.rolling-demo-table-open tbody tr:not(.fvg-detail-row):not(.rolling-demo-total-row) td:nth-child(4) {
+            text-align:right;
+        }
+        .fvg-two-row-table.rolling-demo-table-closed thead th:nth-child(4),
+        .fvg-two-row-table.rolling-demo-table-closed tbody tr:not(.fvg-detail-row):not(.rolling-demo-total-row) td:nth-child(4) {
+            text-align:right;
+        }
+        .fvg-two-row-table .fvg-detail-row td {
+            padding-top:3px;
+            padding-bottom:8px;
+            white-space:normal;
+            text-align:left !important;
+            background:rgba(255,255,255,.02);
+            border-bottom:1px solid rgba(255,255,255,.09);
+        }
+        .fvg-detail-items {
+            display:flex;
+            flex-wrap:wrap;
+            gap:4px 14px;
+            align-items:center;
+        }
+        .fvg-detail-actions {
+            margin-left:auto;
+            text-align:right;
+        }
+        .fvg-cell-label {
+            display:inline-block;
+            margin-right:5px;
+            color:var(--app-muted);
+            font-size:.68rem;
+            text-transform:uppercase;
+            letter-spacing:.05em;
+        }
+        .fvg-total-summary { text-align:right; }
         .fvg-pnl-positive { color:#86efac; }
         .fvg-pnl-negative { color:#f87171; }
+        .fvg-detail-items .rolling-demo-table-actions { display:flex; gap:6px; }
+        .fvg-edit-overlay {
+            position:fixed;
+            inset:0;
+            background:rgba(2,6,23,.7);
+            opacity:0;
+            pointer-events:none;
+            transition:opacity .18s ease;
+            z-index:60;
+        }
+        .fvg-edit-overlay.show { opacity:1; pointer-events:auto; }
+        .fvg-edit-modal {
+            position:fixed;
+            top:50%;
+            left:50%;
+            width:min(420px, calc(100vw - 24px));
+            transform:translate(-50%, -48%);
+            opacity:0;
+            pointer-events:none;
+            transition:opacity .18s ease, transform .18s ease;
+            z-index:61;
+        }
+        .fvg-edit-modal.show { opacity:1; pointer-events:auto; transform:translate(-50%, -50%); }
+        .fvg-edit-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
+        .fvg-edit-modal-title { margin:0 0 4px; font-size:1.15rem; }
+        .fvg-edit-modal-hint { margin:0; color:var(--app-muted); font-size:.85rem; line-height:1.4; }
+        .fvg-edit-modal-status { min-height:20px; margin-bottom:10px; color:#f87171; font-size:.85rem; }
+        .fvg-edit-modal-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
         @media (max-width:1100px) {
             .fvg-log-grid { grid-template-columns:1fr; }
         }
@@ -96,7 +172,10 @@
       data-fvg-auto-trader-enabled="<%= fvgAutoTraderEnabled ? 'true' : 'false' %>"
       data-fvg-timeframe="<%= fvgTimeframe %>"
       data-fvg-tp-multiple="<%= fvgPayload.paperTradeTpMultiple || 2 %>"
-      data-fvg-start-qty="<%= fvgPayload.paperTradeStartQty || 1 %>">
+      data-fvg-start-qty="<%= fvgPayload.paperTradeStartQty || 1 %>"
+      data-fvg-min-points="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>"
+      data-fvg-max-points="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>"
+      data-fvg-trade-side="<%= fvgPayload.paperTradeSideMode || 'same' %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -134,6 +213,21 @@
                             <div class="fvg-field">
                                 <label for="txtFvgStartQty">Start Qty (Lots)</label>
                                 <input type="text" inputmode="numeric" id="txtFvgStartQty" value="<%= fvgPayload.paperTradeStartQty || 1 %>" title="Number of BTCUSD lots for the next paper trade" aria-label="Start Qty in lots" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMinPoints">FVG Min Points</label>
+                                <input type="text" inputmode="numeric" id="txtFvgMinPoints" value="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>" title="Minimum FVG gap in points required before a paper trade is placed" aria-label="FVG minimum gap in points" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMaxPoints">FVG Max Points</label>
+                                <input type="text" inputmode="numeric" id="txtFvgMaxPoints" value="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>" title="Maximum FVG gap in points allowed before a paper trade is placed" aria-label="FVG maximum gap in points" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="ddlFvgTradeSide">Trade Side</label>
+                                <select id="ddlFvgTradeSide" title="Same Side follows the FVG direction; Opp Side inverts BUY/SELL and uses the corresponding Bid/Ask">
+                                    <option value="same" <%= fvgPayload.paperTradeSideMode === 'opposite' ? '' : 'selected' %>>Same Side</option>
+                                    <option value="opposite" <%= fvgPayload.paperTradeSideMode === 'opposite' ? 'selected' : '' %>>Opp Side</option>
+                                </select>
                             </div>
                             <div class="fvg-field">
                                 <label for="ddlFvgTpMultiple">TP Multiple</label>
@@ -202,8 +296,8 @@
                         </button>
                     </div>
                 </div>
-                <div class="rolling-demo-table-wrap">
-                    <table class="rolling-demo-table rolling-demo-table-open fvg-positions-table">
+                <div class="rolling-demo-table-wrap fvg-positions-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-open fvg-positions-table fvg-two-row-table">
                         <thead>
                             <tr>
                                 <th>Contract</th>
@@ -213,17 +307,11 @@
                                 <th>SL</th>
                                 <th>TP</th>
                                 <th>Mark</th>
-                                <th>Cls</th>
-                                <th>Charges</th>
-                                <th>PnL</th>
-                                <th>Opened</th>
-                                <th>Updated</th>
-                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody id="fvgFuturesOpenPositionsBody">
                             <tr>
-                                <td colspan="13" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td>
+                                <td colspan="7" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -259,25 +347,22 @@
                         </div>
                     </div>
                 </div>
-                <div class="rolling-demo-table-wrap">
-                    <table class="rolling-demo-table rolling-demo-table-closed fvg-positions-table">
+                <div class="rolling-demo-table-wrap fvg-positions-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-closed fvg-positions-table fvg-two-row-table">
                         <thead>
                             <tr>
                                 <th>Executed DT</th>
                                 <th>Symbol</th>
                                 <th>Side</th>
-                                <th>Lot Sz</th>
                                 <th>Qty</th>
                                 <th>Buy Price</th>
                                 <th>Sell Price</th>
-                                <th>Charges</th>
                                 <th>P &amp; L</th>
-                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody id="fvgFuturesClosedPositionsBody">
                             <tr>
-                                <td colspan="10" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td>
+                                <td colspan="7" class="rolling-demo-empty">No FVG Demo closed futures history found for the selected date range.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -354,6 +439,28 @@
             </div>
         </section>
     </div>
+
+    <div id="fvgQtyEditOverlay" class="fvg-edit-overlay" aria-hidden="true"></div>
+    <section id="fvgQtyEditModal" class="app-panel fvg-edit-modal" role="dialog" aria-modal="true" aria-labelledby="fvgQtyEditTitle" aria-hidden="true">
+        <div class="fvg-edit-modal-head">
+            <div>
+                <h2 class="fvg-edit-modal-title" id="fvgQtyEditTitle">Edit Quantity</h2>
+                <p class="fvg-edit-modal-hint" id="fvgQtyEditHint">Brokerage and P&amp;L will be recalculated when saved.</p>
+            </div>
+            <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgQtyEditClose" title="Close edit dialog" aria-label="Close edit dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            </button>
+        </div>
+        <div class="fvg-edit-modal-status" id="fvgQtyEditStatus"></div>
+        <div class="fvg-field">
+            <label for="txtFvgQtyEditQty">Quantity (lots)</label>
+            <input type="number" min="1" step="1" id="txtFvgQtyEditQty" />
+        </div>
+        <div class="fvg-edit-modal-actions">
+            <button class="rolling-demo-btn" type="button" id="btnFvgQtyEditCancel">Cancel</button>
+            <button class="rolling-demo-btn primary" type="button" id="btnFvgQtyEditSave">Save</button>
+        </div>
+    </section>
 
     <script src="/js/fvg-demo.js?v=<%= vAssetVersion %>"></script>
 </body>

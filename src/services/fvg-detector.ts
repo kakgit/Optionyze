@@ -46,6 +46,10 @@ export interface FvgRange {
     gapSize: number;
     candleTime: number;
     direction: "bullish" | "bearish";
+    /** Highest high of the 3 candles forming this FVG (used as SELL SL). */
+    formationHigh?: number;
+    /** Lowest low of the 3 candles forming this FVG (used as BUY SL). */
+    formationLow?: number;
 }
 
 export interface FvgDetectionResult {
@@ -118,13 +122,19 @@ export function detectLatestFvgs(
         // A.high/C.low and A.low/C.high, so B is not used to widen the range.
         const objC = arrRecent[vIndex + 2];
 
+        const objB = arrRecent[vIndex + 1];
+        const vFormationHigh = Math.max(objA.high, objB.high, objC.high);
+        const vFormationLow = Math.min(objA.low, objB.low, objC.low);
+
         if (objC.low > objA.high) {
             pushRange({
                 lower: objA.high,
                 upper: objC.low,
                 gapSize: objC.low - objA.high,
                 candleTime: objC.time,
-                direction: "bullish"
+                direction: "bullish",
+                formationHigh: vFormationHigh,
+                formationLow: vFormationLow
             });
         }
         if (objC.high < objA.low) {
@@ -133,7 +143,9 @@ export function detectLatestFvgs(
                 upper: objA.low,
                 gapSize: objA.low - objC.high,
                 candleTime: objC.time,
-                direction: "bearish"
+                direction: "bearish",
+                formationHigh: vFormationHigh,
+                formationLow: vFormationLow
             });
         }
     }

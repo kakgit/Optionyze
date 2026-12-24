@@ -8,10 +8,13 @@ import {
     deleteFvgDemoClosedPosition,
     deleteFvgDemoEvent,
     deleteFvgDemoOpenPosition,
+    editFvgDemoClosedPosition,
+    editFvgDemoOpenPosition,
     getFvgDemoClosedPositions,
     getFvgDemoEvents,
     getFvgDemoLatest,
     getFvgDemoOpenPositions,
+    getFvgDemoPositionSync,
     getFvgDemoSettings,
     saveFvgDemoSettings
 } from "../controllers/fvg-demo-controller";
@@ -409,6 +412,9 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     objRouter.post("/fvg-demo/events/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await clearFvgDemoEvents(req, res);
     });
+    objRouter.get("/fvg-demo/position-sync", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgDemoPositionSync(req, res);
+    });
     objRouter.get("/fvg-demo/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getFvgDemoOpenPositions(req, res);
     });
@@ -418,6 +424,9 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     objRouter.post("/fvg-demo/open-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await clearFvgDemoOpenPositions(req, res);
     });
+    objRouter.post("/fvg-demo/open-positions/edit", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await editFvgDemoOpenPosition(req, res);
+    });
     objRouter.get("/fvg-demo/closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await getFvgDemoClosedPositions(req, res);
     });
@@ -426,6 +435,9 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     });
     objRouter.post("/fvg-demo/closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await clearFvgDemoClosedPositions(req, res);
+    });
+    objRouter.post("/fvg-demo/closed-positions/edit", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await editFvgDemoClosedPosition(req, res);
     });
 
     objRouter.get("/account/delta-api-profiles", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
