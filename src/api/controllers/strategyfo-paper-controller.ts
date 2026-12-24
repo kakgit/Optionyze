@@ -105,6 +105,8 @@ export async function renderFvgDemoPage(req: Request, res: Response): Promise<vo
                 timeframe: "5m",
                 timeframeLabel: "5M",
                 autoTraderEnabled: false,
+                paperTradeTpMultiple: 2,
+                paperTradeStartQty: 1,
                 bullish: null,
                 bearish: null,
                 swingHigh: null,

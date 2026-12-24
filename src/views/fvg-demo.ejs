@@ -17,7 +17,8 @@
         .fvg-control-row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
         .fvg-field { display:flex; flex-direction:column; gap:6px; min-width:180px; }
         .fvg-field label { font-size:.9rem; font-weight:600; color:var(--app-muted); }
-        .fvg-field select {
+        .fvg-field select,
+        .fvg-field input {
             min-height:42px;
             padding:0 12px;
             border-radius:12px;
@@ -26,6 +27,17 @@
             color:var(--app-text);
             font:inherit;
         }
+        .fvg-field input { width:140px; }
+        .fvg-exit-badge {
+            display:inline-block;
+            margin-left:6px;
+            padding:1px 6px;
+            border-radius:6px;
+            font-size:.75rem;
+            font-weight:700;
+        }
+        .fvg-exit-badge.sl { background:rgba(248,113,113,.18); color:#fca5a5; }
+        .fvg-exit-badge.tp { background:rgba(134,239,172,.18); color:#86efac; }
         .fvg-result-grid,
         .fvg-structure-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
         .fvg-result-card { padding:16px; border-radius:16px; border:1px solid var(--app-line); background:rgba(255,255,255,.03); }
@@ -82,7 +94,9 @@
 </head>
 <body class="app-page"
       data-fvg-auto-trader-enabled="<%= fvgAutoTraderEnabled ? 'true' : 'false' %>"
-      data-fvg-timeframe="<%= fvgTimeframe %>">
+      data-fvg-timeframe="<%= fvgTimeframe %>"
+      data-fvg-tp-multiple="<%= fvgPayload.paperTradeTpMultiple || 2 %>"
+      data-fvg-start-qty="<%= fvgPayload.paperTradeStartQty || 1 %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -117,7 +131,19 @@
                                     <% }); %>
                                 </select>
                             </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgStartQty">Start Qty (Lots)</label>
+                                <input type="text" inputmode="numeric" id="txtFvgStartQty" value="<%= fvgPayload.paperTradeStartQty || 1 %>" title="Number of BTCUSD lots for the next paper trade" aria-label="Start Qty in lots" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="ddlFvgTpMultiple">TP Multiple</label>
+                                <select id="ddlFvgTpMultiple" title="Take profit as a multiple of stop loss risk">
+                                    <option value="2" <%= Number(fvgPayload.paperTradeTpMultiple) === 3 ? '' : 'selected' %>>2X</option>
+                                    <option value="3" <%= Number(fvgPayload.paperTradeTpMultiple) === 3 ? 'selected' : '' %>>3X</option>
+                                </select>
+                            </div>
                             <div class="fvg-page-status" id="fvgPageStatus"><%= fvgPayload.statusText %></div>
+                            <div class="fvg-page-status" id="fvgBidAskStatus">Bid -- · Ask --</div>
                         </div>
 
                         <div class="fvg-structure-grid">
@@ -184,6 +210,8 @@
                                 <th>Side</th>
                                 <th>Qty</th>
                                 <th>Entry</th>
+                                <th>SL</th>
+                                <th>TP</th>
                                 <th>Mark</th>
                                 <th>Cls</th>
                                 <th>Charges</th>
@@ -195,7 +223,7 @@
                         </thead>
                         <tbody id="fvgFuturesOpenPositionsBody">
                             <tr>
-                                <td colspan="11" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td>
+                                <td colspan="13" class="rolling-demo-empty">No FVG Demo futures positions are currently shown.</td>
                             </tr>
                         </tbody>
                     </table>
