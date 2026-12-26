@@ -175,7 +175,10 @@
       data-fvg-start-qty="<%= fvgPayload.paperTradeStartQty || 1 %>"
       data-fvg-min-points="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>"
       data-fvg-max-points="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>"
-      data-fvg-trade-side="<%= fvgPayload.paperTradeSideMode || 'same' %>">
+      data-fvg-trade-side="<%= fvgPayload.paperTradeSideMode || 'same' %>"
+      data-fvg-multi-type="<%= fvgPayload.paperTradeMultiType || 'flat' %>"
+      data-fvg-next-qty="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 1) : fvgPayload.paperTradeNextQty %>"
+      data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -230,14 +233,29 @@
                                 </select>
                             </div>
                             <div class="fvg-field">
-                                <label for="ddlFvgTpMultiple">TP Multiple</label>
-                                <select id="ddlFvgTpMultiple" title="Take profit as a multiple of stop loss risk">
-                                    <option value="2" <%= Number(fvgPayload.paperTradeTpMultiple) === 3 ? '' : 'selected' %>>2X</option>
-                                    <option value="3" <%= Number(fvgPayload.paperTradeTpMultiple) === 3 ? 'selected' : '' %>>3X</option>
-                                </select>
+                                <label for="txtFvgTpMultiple">TP Multiple</label>
+                                <input type="text" inputmode="numeric" id="txtFvgTpMultiple" value="<%= Math.min(5, Math.max(1, Math.round(Number(fvgPayload.paperTradeTpMultiple) || 2))) %>" title="Take profit as a multiple of FVG box height (1X to 5X)" aria-label="TP multiple of FVG box height, 1 to 5" />
                             </div>
                             <div class="fvg-page-status" id="fvgPageStatus"><%= fvgPayload.statusText %></div>
                             <div class="fvg-page-status" id="fvgBidAskStatus">Bid -- · Ask --</div>
+                        </div>
+                        <div class="fvg-control-row">
+                            <div class="fvg-field">
+                                <label for="ddlFvgMultiType">Multi Type</label>
+                                <select id="ddlFvgMultiType" title="Money management mode for the next trade quantity">
+                                    <option value="flat" <%= (fvgPayload.paperTradeMultiType !== 'martingale' && fvgPayload.paperTradeMultiType !== 'step') ? 'selected' : '' %>>Flat</option>
+                                    <option value="martingale" <%= fvgPayload.paperTradeMultiType === 'martingale' ? 'selected' : '' %>>Martingale</option>
+                                    <option value="step" <%= fvgPayload.paperTradeMultiType === 'step' ? 'selected' : '' %>>Step</option>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgNextQty">Next Qty</label>
+                                <input type="text" inputmode="numeric" id="txtFvgNextQty" value="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 1) : fvgPayload.paperTradeNextQty %>" title="Quantity in lots for the next paper trade" aria-label="Next trade quantity in lots" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgLossAmount">Loss Amount</label>
+                                <input type="text" inputmode="decimal" id="txtFvgLossAmount" value="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>" title="Cumulative net loss: increases on losing closes, decreases on profitable closes, never below 0" aria-label="Cumulative net loss amount" />
+                            </div>
                         </div>
 
                         <div class="fvg-structure-grid">
