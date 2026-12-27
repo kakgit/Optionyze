@@ -115,6 +115,7 @@ export async function renderFvgDemoPage(req: Request, res: Response): Promise<vo
                 paperTradeNextQty: 1,
                 paperTradeLossAmount: 0,
                 paperTradeRecoveryMultiplier: 1.5,
+                paperTradeMaxSlPoints: 50,
                 bullish: null,
                 bearish: null,
                 swingHigh: null,

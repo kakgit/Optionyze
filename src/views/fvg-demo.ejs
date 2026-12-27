@@ -180,7 +180,8 @@
       data-fvg-multi-type="<%= fvgPayload.paperTradeMultiType || 'flat' %>"
       data-fvg-next-qty="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 1) : fvgPayload.paperTradeNextQty %>"
       data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>"
-      data-fvg-recovery-multiplier="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>">
+      data-fvg-recovery-multiplier="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>"
+      data-fvg-max-sl="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -269,6 +270,10 @@
                             <div class="fvg-field">
                                 <label for="txtFvgRecoveryMultiplier">Loss Recovery X</label>
                                 <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, target net profit = this multiple × Loss Amount; whichever of this TP and the TP Multiple level is hit first applies" aria-label="Loss recovery net profit multiple of Loss Amount" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMaxSl">Max SL</label>
+                                <input type="text" inputmode="decimal" id="txtFvgMaxSl" value="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>" title="Maximum SL distance in price points from entry; caps the FVG SL when it is farther away" aria-label="Maximum stop loss points from entry" />
                             </div>
                         </div>
 
