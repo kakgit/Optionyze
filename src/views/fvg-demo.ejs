@@ -176,9 +176,11 @@
       data-fvg-min-points="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>"
       data-fvg-max-points="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>"
       data-fvg-trade-side="<%= fvgPayload.paperTradeSideMode || 'same' %>"
+      data-fvg-direction="<%= fvgPayload.paperTradeDirection || 'both' %>"
       data-fvg-multi-type="<%= fvgPayload.paperTradeMultiType || 'flat' %>"
       data-fvg-next-qty="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 1) : fvgPayload.paperTradeNextQty %>"
-      data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>">
+      data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>"
+      data-fvg-recovery-multiplier="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -241,6 +243,14 @@
                         </div>
                         <div class="fvg-control-row">
                             <div class="fvg-field">
+                                <label for="ddlFvgDirection">Direction</label>
+                                <select id="ddlFvgDirection" title="Limit which paper trade sides can be executed">
+                                    <option value="both" <%= fvgPayload.paperTradeDirection !== 'buy' && fvgPayload.paperTradeDirection !== 'sell' ? 'selected' : '' %>>Both</option>
+                                    <option value="buy" <%= fvgPayload.paperTradeDirection === 'buy' ? 'selected' : '' %>>Buy Only</option>
+                                    <option value="sell" <%= fvgPayload.paperTradeDirection === 'sell' ? 'selected' : '' %>>Sell Only</option>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
                                 <label for="ddlFvgMultiType">Multi Type</label>
                                 <select id="ddlFvgMultiType" title="Money management mode for the next trade quantity">
                                     <option value="flat" <%= (fvgPayload.paperTradeMultiType !== 'martingale' && fvgPayload.paperTradeMultiType !== 'step') ? 'selected' : '' %>>Flat</option>
@@ -255,6 +265,10 @@
                             <div class="fvg-field">
                                 <label for="txtFvgLossAmount">Loss Amount</label>
                                 <input type="text" inputmode="decimal" id="txtFvgLossAmount" value="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>" title="Cumulative net loss: increases on losing closes, decreases on profitable closes, never below 0" aria-label="Cumulative net loss amount" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgRecoveryMultiplier">Loss Recovery X</label>
+                                <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, target net profit = this multiple × Loss Amount; whichever of this TP and the TP Multiple level is hit first applies" aria-label="Loss recovery net profit multiple of Loss Amount" />
                             </div>
                         </div>
 
