@@ -1148,7 +1148,7 @@ function getFvgPaperExitReason(
 function buildFvgPaperClosedRecord(
     pPosition: RollingFuturesLtImportedPositionRecord,
     pExitPrice: number,
-    pExitReason: "SL" | "TP"
+    pExitReason: "SL" | "TP" | "recovery"
 ): OptionsScalperPaperClosedPositionRecord {
     const vClosedAtIso = new Date().toISOString();
     const vSide = String(pPosition.side || "").trim().toUpperCase();
@@ -2356,6 +2356,7 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
         // Close any existing SL/TP hits and fill crossed pending limit orders
         // first, then queue a new FVG limit order when no open trade exists.
         const objSync = await syncFvgDemoPaperPositionsUnlocked(objState.userId, objQuote, vOrderMaxSlPoints);
+        const objOptSync = await syncFvgOptionsDemoPaperPositionsUnlocked(objState);
         const objQueued = await queueFvgDemoLimitOrderUnlocked(
             {
                 ...objState,
@@ -2366,7 +2367,7 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
             objQuote,
             objSync.pendingOrders
         );
-        const vPaperTradeNote = [objSync.note, objQueued.note].filter(Boolean).join(" ");
+        const vPaperTradeNote = [objSync.note, objQueued.note, objOptSync.note].filter(Boolean).join(" ");
 
         const objUiState: Record<string, unknown> = {
             ...((objState.profile.uiState && typeof objState.profile.uiState === "object" ? objState.profile.uiState : {}) as Record<string, unknown>),
@@ -2380,7 +2381,7 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
             paperTradeDirection: objState.directionMode,
             paperTradeMultiType: objState.multiType,
             paperTradeNextQty: objSync.nextQty,
-            paperTradeLossAmount: objSync.lossAmount,
+            paperTradeLossAmount: objOptSync.lossAmount,
             paperTradeRecoveryMultiplier: objState.recoveryMultiplier,
             paperTradeMaxSlPercent: objState.maxSlPercent,
             paperTradeMaxSlPoints: vOrderMaxSlPoints,
@@ -2401,7 +2402,7 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
             autoTraderEnabled: true,
             maxSlPoints: vOrderMaxSlPoints,
             nextQty: objSync.nextQty,
-            lossAmount: objSync.lossAmount,
+            lossAmount: objOptSync.lossAmount,
             paperTradeNote: vPaperTradeNote,
             snapshot: objSnapshot,
             swingSnapshot: objSwingSnapshot,
@@ -2413,6 +2414,117 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
 export async function runFvgDemoScanForUser(pUserId: string): Promise<Record<string, unknown>> {
     const objState = await readFvgDemoStateByUserId(pUserId);
     return runFvgDemoScanForState(objState);
+}
+
+interface FvgOptionsDemoPaperSyncResult {
+    lossAmount: number;
+    nextQty: number;
+    note: string;
+}
+
+async function syncFvgOptionsDemoPaperPositionsUnlocked(pState: FvgDemoState): Promise<FvgOptionsDemoPaperSyncResult> {
+    const vUserId = pState.userId;
+    const arrOpen = await listRollingFuturesLtImportedPositions(vUserId, FVG_STRATEGY_CODE);
+    const arrOptions = arrOpen.filter((pRow) => isOptionContract(pRow.contractName));
+    if (!arrOptions.length) {
+        return { lossAmount: pState.lossAmount, nextQty: pState.nextQty, note: "" };
+    }
+
+    let vLossAmount = pState.lossAmount;
+    const vMultiplier = pState.recoveryMultiplier > 0 ? pState.recoveryMultiplier : 1.5;
+    const arrNotes: string[] = [];
+
+    const arrLive: Array<{ position: RollingFuturesLtImportedPositionRecord; side: "BUY" | "SELL"; exitPrice: number }> = await Promise.all(
+        arrOptions.map(async (pRow) => {
+            const vSide: "BUY" | "SELL" = String(pRow.side || "").trim().toUpperCase() === "SELL" ? "SELL" : "BUY";
+            let vExit = 0;
+            try {
+                const objTicker = await getLiveOptionTicker(String(pRow.contractName || "").trim());
+                vExit = vSide === "SELL" ? toPositiveNumber(objTicker?.bestAsk) : toPositiveNumber(objTicker?.bestBid);
+            }
+            catch (_objError) {
+                vExit = 0;
+            }
+            if (!(vExit > 0)) {
+                vExit = toPositiveNumber(pRow.markPrice) || toPositiveNumber(pRow.entryPrice);
+            }
+            return { position: pRow, side: vSide, exitPrice: vExit };
+        })
+    );
+
+    // Phase 1 — close individual SL hits and accumulate their net loss into Loss Amount.
+    const arrSlClosed: OptionsScalperPaperClosedPositionRecord[] = [];
+    const arrRemaining: typeof arrLive = [];
+    for (const objLive of arrLive) {
+        const vSlPrice = getFvgPaperLevel(objLive.position, "slPrice");
+        const bHitSl = vSlPrice > 0 && objLive.exitPrice > 0
+            && (objLive.side === "BUY" ? objLive.exitPrice <= vSlPrice : objLive.exitPrice >= vSlPrice);
+        if (!bHitSl) {
+            arrRemaining.push(objLive);
+            continue;
+        }
+        const objClosed = buildFvgPaperClosedRecord(objLive.position, objLive.exitPrice, "SL");
+        arrSlClosed.push(objClosed);
+        const vNetPnl = Number(objClosed.pnl || 0);
+        vLossAmount = vNetPnl < 0
+            ? normalizeFvgLossAmount(vLossAmount + Math.abs(vNetPnl))
+            : vNetPnl > 0 ? normalizeFvgLossAmount(vLossAmount - vNetPnl) : vLossAmount;
+        arrNotes.push(`${objLive.side} ${String(objLive.position.contractName || "").trim()} SL hit @ ${formatMoney(objLive.exitPrice)} · PnL ${formatMoney(objClosed.pnl)} · Loss Amount ${formatMoney(vLossAmount)}.`);
+        await saveFvgPaperTradeEvent(
+            vUserId,
+            `Paper ${objLive.side} Option SL Closed`,
+            `Stop loss hit at ${formatMoney(objLive.exitPrice)} for ${objLive.position.contractName}. Entry ${formatMoney(Number(objLive.position.entryPrice || 0))} · SL ${formatMoney(vSlPrice)} · Qty ${objLive.position.qty} · Brokerage ${formatMoney(objClosed.charges)} · PnL ${formatMoney(objClosed.pnl)} · Loss Amount ${formatMoney(vLossAmount)}.`,
+            { contractName: objLive.position.contractName, side: objLive.side, entryPrice: Number(objLive.position.entryPrice || 0), exitPrice: objLive.exitPrice, slPrice: vSlPrice, qty: objClosed.qty, charges: objClosed.charges, pnl: objClosed.pnl, lossAmount: vLossAmount, exitReason: "SL" },
+            "warning"
+        );
+    }
+
+    // Phase 2 — when aggregate PnL recovers past Loss Amount × Recovery, close
+    // every remaining open option and reset Loss Amount to 0.
+    let bRecovered = false;
+    const arrRecoveryClosed: OptionsScalperPaperClosedPositionRecord[] = [];
+    if (arrRemaining.length && arrRemaining.every((objLive) => objLive.exitPrice > 0)) {
+        let vTotalPnl = 0;
+        for (const objLive of arrRemaining) {
+            const objClosed = buildFvgPaperClosedRecord(objLive.position, objLive.exitPrice, "recovery");
+            arrRecoveryClosed.push(objClosed);
+            vTotalPnl += Number(objClosed.pnl || 0);
+        }
+        if (vLossAmount > 0 && vTotalPnl > vLossAmount * vMultiplier) {
+            bRecovered = true;
+            arrNotes.push(`Recovery achieved: Total PnL ${formatMoney(vTotalPnl)} > Loss Amount ${formatMoney(vLossAmount)} × ${vMultiplier}. Closing all open options and resetting Loss Amount to 0.`);
+            await saveFvgPaperTradeEvent(
+                vUserId,
+                "Paper Options Recovery Closed",
+                `Total PnL ${formatMoney(vTotalPnl)} exceeded Loss Amount ${formatMoney(vLossAmount)} × ${vMultiplier}. Closed all open options and reset Loss Amount to 0.`,
+                { totalPnl: Number(vTotalPnl.toFixed(4)), lossAmountBefore: vLossAmount, recoveryMultiplier: vMultiplier, closedCount: arrRecoveryClosed.length },
+                "success"
+            );
+            vLossAmount = 0;
+        }
+        else {
+            arrRecoveryClosed.length = 0;
+        }
+    }
+
+    const arrAllClosed = [...arrSlClosed, ...arrRecoveryClosed];
+    if (arrAllClosed.length) {
+        await appendOptionsScalperPaperClosedPositions(vUserId, FVG_STRATEGY_CODE, arrAllClosed);
+    }
+
+    let arrNextOpen: RollingFuturesLtImportedPositionRecord[];
+    if (bRecovered) {
+        arrNextOpen = arrOpen.filter((pRow) => !isOptionContract(pRow.contractName));
+    }
+    else {
+        const arrRemainingIds = new Set(arrRemaining.map((objLive) => String(objLive.position.importId)));
+        arrNextOpen = arrOpen.filter((pRow) => !isOptionContract(pRow.contractName) || arrRemainingIds.has(String(pRow.importId)));
+    }
+    if (arrNextOpen.length !== arrOpen.length) {
+        await replaceRollingFuturesLtImportedPositions(vUserId, FVG_STRATEGY_CODE, arrNextOpen);
+    }
+
+    return { lossAmount: vLossAmount, nextQty: pState.nextQty, note: arrNotes.join(" ") };
 }
 
 /** Frequent SL/TP watch for open paper trades between scheduled FVG scans. */
@@ -2427,16 +2539,18 @@ export async function runFvgDemoPaperWatchForUser(pUserId: string): Promise<void
             ? calculateFvgMaxSlPoints(objState.maxSlPercent, objQuote.markPrice)
             : objState.maxSlPoints;
         const objSync = await syncFvgDemoPaperPositionsUnlocked(objState.userId, objQuote, vWatchMaxSlPoints);
-        if (objSync.note) {
+        const objOptSync = await syncFvgOptionsDemoPaperPositionsUnlocked(objState);
+        const vWatchNote = [objSync.note, objOptSync.note].filter(Boolean).join(" ");
+        if (vWatchNote || objOptSync.lossAmount !== objState.lossAmount) {
             const objFresh = await loadRollingFuturesLtProfile(objState.userId, FVG_STRATEGY_CODE)
                 || getDefaultRollingFuturesLtProfile(objState.userId, FVG_STRATEGY_CODE);
             await saveRollingFuturesLtProfile({
                 ...objFresh,
                 uiState: {
                     ...((objFresh.uiState && typeof objFresh.uiState === "object" ? objFresh.uiState : {}) as Record<string, unknown>),
-                    paperTradeLossAmount: objSync.lossAmount,
-                    paperTradeNextQty: objSync.nextQty,
-                    paperTradeNote: objSync.note
+                    paperTradeLossAmount: objOptSync.lossAmount,
+                    paperTradeNextQty: objOptSync.nextQty,
+                    paperTradeNote: vWatchNote
                 }
             });
         }

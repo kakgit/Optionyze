@@ -398,7 +398,7 @@
                 ? objRow.markPrice
                 : objRow.ltpPrice;
             var vContractKey = String(objRow.contractName || "").trim().toUpperCase();
-            return '<tr data-contract="' + escapeHtml(vContractKey) + '">'
+            return '<tr data-import-id="' + escapeHtml(vImportId) + '" data-contract="' + escapeHtml(vContractKey) + '">'
                 + '<td>' + escapeHtml(objRow.contractName || "-") + '</td>'
                 + '<td>' + renderPositionSide(objRow.side) + '</td>'
                 + '<td>' + escapeHtml(fmtNumber(objRow.qty, 0)) + '</td>'
@@ -434,6 +434,7 @@
             + '</tr>';
         currentOpenPositions = arrRows;
         refreshLiveOptionSubscription();
+        refreshOpenPositionsLive();
     }
 
     function renderClosedPositionsPage() {
@@ -1108,12 +1109,13 @@
         return Number((((vNotional * vFeePct) / 100) * 1.18).toFixed(4));
     }
 
-    function findCurrentOpenPosition(pSymbol) {
-        var vSymbol = String(pSymbol || "").trim().toUpperCase();
-        for (var i = 0; i < (currentOpenPositions || []).length; i++) {
-            var objRow = currentOpenPositions[i];
-            if (String(objRow && objRow.contractName || "").trim().toUpperCase() === vSymbol) {
-                return objRow;
+    function findOpenPositionRow(pImportId) {
+        var vImportId = String(pImportId || "");
+        if (!vImportId || !openPositionsBody) { return null; }
+        var arrRows = openPositionsBody.querySelectorAll("tr[data-import-id]");
+        for (var i = 0; i < arrRows.length; i++) {
+            if (String(arrRows[i].getAttribute("data-import-id") || "") === vImportId) {
+                return arrRows[i];
             }
         }
         return null;
@@ -1138,28 +1140,53 @@
         return { brokerage: vTotalBrokerage, pnl: vNetPnl };
     }
 
-    function refreshOpenPositionsTotals() {
+    function updateOpenPositionsTotalRow(pBrokerage, pPnl) {
         if (!openPositionsBody) { return; }
+        var objTotalRow = openPositionsBody.querySelector(".rolling-demo-total-row");
+        if (!objTotalRow) { return; }
+        var objTotalBrokerage = objTotalRow.querySelector(".fvg-total-brokerage");
+        if (objTotalBrokerage) {
+            objTotalBrokerage.textContent = fmtNumber(pBrokerage, 4);
+        }
+        var objTotalPnl = objTotalRow.querySelector(".fvg-total-pnl .fvg-pnl-value");
+        if (objTotalPnl) {
+            objTotalPnl.textContent = (pPnl > 0 ? "+" : "") + pPnl.toFixed(2);
+            objTotalPnl.className = "fvg-pnl-value" + (pPnl > 0 ? " fvg-pnl-positive" : (pPnl < 0 ? " fvg-pnl-negative" : ""));
+        }
+    }
+
+    function refreshOpenPositionsLive() {
+        if (!openPositionsBody || !currentOpenPositions || !currentOpenPositions.length) { return; }
         var vTotalBrokerage = 0;
         var vTotalPnl = 0;
-        (currentOpenPositions || []).forEach(function (objPosition) {
+        currentOpenPositions.forEach(function (objPosition) {
+            var vSymbol = String((objPosition && objPosition.contractName) || "").trim().toUpperCase();
+            var vImportId = String((objPosition && (objPosition.importId || objPosition.contractName)) || "");
+            var objLive = liveOptionPrices[vSymbol] || {};
+            var vMark = Number(objLive.mark);
             var objMetrics = computeOpenPositionMetrics(objPosition);
             if (objMetrics) {
                 vTotalBrokerage += objMetrics.brokerage;
                 vTotalPnl += objMetrics.pnl;
             }
+            var objRow = findOpenPositionRow(vImportId);
+            if (!objRow) { return; }
+            if (Number.isFinite(vMark) && vMark > 0) {
+                var objMark = objRow.querySelector(".fvg-open-mark");
+                if (objMark) { objMark.textContent = vMark.toFixed(2); }
+            }
+            var objDetailRow = objRow.nextElementSibling;
+            if (objDetailRow && objMetrics) {
+                var objBrokerage = objDetailRow.querySelector(".fvg-open-brokerage");
+                if (objBrokerage) { objBrokerage.textContent = objMetrics.brokerage.toFixed(4); }
+                var objPnl = objDetailRow.querySelector(".fvg-pnl-value");
+                if (objPnl) {
+                    objPnl.textContent = (objMetrics.pnl > 0 ? "+" : "") + objMetrics.pnl.toFixed(2);
+                    objPnl.className = "fvg-pnl-value" + (objMetrics.pnl > 0 ? " fvg-pnl-positive" : (objMetrics.pnl < 0 ? " fvg-pnl-negative" : ""));
+                }
+            }
         });
-        var objTotalRow = openPositionsBody.querySelector(".rolling-demo-total-row");
-        if (!objTotalRow) { return; }
-        var objTotalBrokerage = objTotalRow.querySelector(".fvg-total-brokerage");
-        if (objTotalBrokerage) {
-            objTotalBrokerage.textContent = fmtNumber(vTotalBrokerage, 4);
-        }
-        var objTotalPnl = objTotalRow.querySelector(".fvg-total-pnl .fvg-pnl-value");
-        if (objTotalPnl) {
-            objTotalPnl.textContent = (vTotalPnl > 0 ? "+" : "") + vTotalPnl.toFixed(2);
-            objTotalPnl.className = "fvg-pnl-value" + (vTotalPnl > 0 ? " fvg-pnl-positive" : (vTotalPnl < 0 ? " fvg-pnl-negative" : ""));
-        }
+        updateOpenPositionsTotalRow(vTotalBrokerage, vTotalPnl);
     }
 
     function updateOpenPositionLive(pSymbol, pMark, pBid, pAsk) {
@@ -1171,33 +1198,7 @@
             bid: Number.isFinite(pBid) ? pBid : 0,
             ask: Number.isFinite(pAsk) ? pAsk : 0
         };
-        var objPosition = findCurrentOpenPosition(vSymbol);
-        var objMetrics = computeOpenPositionMetrics(objPosition);
-        var arrRows = openPositionsBody.querySelectorAll("tr[data-contract]");
-        for (var i = 0; i < arrRows.length; i++) {
-            var objRow = arrRows[i];
-            if (String(objRow.getAttribute("data-contract") || "").trim().toUpperCase() !== vSymbol) { continue; }
-
-            if (Number.isFinite(pMark) && pMark > 0) {
-                var objMark = objRow.querySelector(".fvg-open-mark");
-                if (objMark) { objMark.textContent = pMark.toFixed(2); }
-            }
-
-            if (objMetrics) {
-                var objDetailRow = objRow.nextElementSibling;
-                if (objDetailRow) {
-                    var objBrokerage = objDetailRow.querySelector(".fvg-open-brokerage");
-                    if (objBrokerage) { objBrokerage.textContent = objMetrics.brokerage.toFixed(4); }
-
-                    var objPnl = objDetailRow.querySelector(".fvg-pnl-value");
-                    if (objPnl) {
-                        objPnl.textContent = (objMetrics.pnl > 0 ? "+" : "") + objMetrics.pnl.toFixed(2);
-                        objPnl.className = "fvg-pnl-value" + (objMetrics.pnl > 0 ? " fvg-pnl-positive" : (objMetrics.pnl < 0 ? " fvg-pnl-negative" : ""));
-                    }
-                }
-            }
-        }
-        refreshOpenPositionsTotals();
+        refreshOpenPositionsLive();
     }
 
     function getScanIntervalMs() {
