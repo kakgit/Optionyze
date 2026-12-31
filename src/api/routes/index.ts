@@ -19,6 +19,36 @@ import {
     saveFvgDemoSettings
 } from "../controllers/fvg-demo-controller";
 import {
+    closeFvgOptionsDemoOpenPosition,
+    executeFvgOptionsDemoManualOption,
+    saveFvgOptionsDemoManualSettings,
+    clearFvgDemoClosedPositions as clearFvgOptionsDemoClosedPositions,
+    clearFvgDemoEvents as clearFvgOptionsDemoEvents,
+    clearFvgDemoOpenPositions as clearFvgOptionsDemoOpenPositions,
+    deleteFvgDemoClosedPosition as deleteFvgOptionsDemoClosedPosition,
+    deleteFvgDemoEvent as deleteFvgOptionsDemoEvent,
+    deleteFvgDemoOpenPosition as deleteFvgOptionsDemoOpenPosition,
+    editFvgDemoClosedPosition as editFvgOptionsDemoClosedPosition,
+    editFvgDemoOpenPosition as editFvgOptionsDemoOpenPosition,
+    getFvgDemoClosedPositions as getFvgOptionsDemoClosedPositions,
+    getFvgDemoEvents as getFvgOptionsDemoEvents,
+    getFvgDemoLatest as getFvgOptionsDemoLatest,
+    getFvgDemoOpenPositions as getFvgOptionsDemoOpenPositions,
+    getFvgDemoPositionSync as getFvgOptionsDemoPositionSync,
+    getFvgDemoSettings as getFvgOptionsDemoSettings,
+    saveFvgDemoSettings as saveFvgOptionsDemoSettings
+} from "../controllers/fvg-options-demo-controller";
+import {
+    clearFvgLiveEvents,
+    deleteFvgLiveEvent,
+    getFvgLiveEvents,
+    getFvgLiveLatest,
+    getFvgLiveQuote,
+    getFvgLiveSettings,
+    saveFvgLiveSettings,
+    testFvgLiveConnection
+} from "../controllers/fvg-live-controller";
+import {
     createManagedUserController,
     deleteManagedUserController,
     listManagedUsersController,
@@ -438,6 +468,86 @@ export function createApiRouter(pRunnerManager: RunnerManager): Router {
     });
     objRouter.post("/fvg-demo/closed-positions/edit", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
         await editFvgDemoClosedPosition(req, res);
+    });
+
+    objRouter.get("/fvg-options-demo/settings", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoSettings(req, res);
+    });
+    objRouter.post("/fvg-options-demo/settings", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await saveFvgOptionsDemoSettings(req, res);
+    });
+    objRouter.post("/fvg-options-demo/manual/option", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await executeFvgOptionsDemoManualOption(req, res);
+    });
+    objRouter.post("/fvg-options-demo/manual-settings", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await saveFvgOptionsDemoManualSettings(req, res);
+    });
+    objRouter.get("/fvg-options-demo/latest-fvgs", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoLatest(req, res);
+    });
+    objRouter.get("/fvg-options-demo/events", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoEvents(req, res);
+    });
+    objRouter.post("/fvg-options-demo/events/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await deleteFvgOptionsDemoEvent(req, res);
+    });
+    objRouter.post("/fvg-options-demo/events/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearFvgOptionsDemoEvents(req, res);
+    });
+    objRouter.get("/fvg-options-demo/position-sync", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoPositionSync(req, res);
+    });
+    objRouter.get("/fvg-options-demo/open-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoOpenPositions(req, res);
+    });
+    objRouter.post("/fvg-options-demo/open-positions/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await deleteFvgOptionsDemoOpenPosition(req, res);
+    });
+    objRouter.post("/fvg-options-demo/open-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearFvgOptionsDemoOpenPositions(req, res);
+    });
+    objRouter.post("/fvg-options-demo/open-positions/edit", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await editFvgOptionsDemoOpenPosition(req, res);
+    });
+    objRouter.post("/fvg-options-demo/open-positions/close", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await closeFvgOptionsDemoOpenPosition(req, res);
+    });
+    objRouter.get("/fvg-options-demo/closed-positions", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgOptionsDemoClosedPositions(req, res);
+    });
+    objRouter.post("/fvg-options-demo/closed-positions/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await deleteFvgOptionsDemoClosedPosition(req, res);
+    });
+    objRouter.post("/fvg-options-demo/closed-positions/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearFvgOptionsDemoClosedPositions(req, res);
+    });
+    objRouter.post("/fvg-options-demo/closed-positions/edit", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await editFvgOptionsDemoClosedPosition(req, res);
+    });
+
+    objRouter.get("/fvg-live/settings", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgLiveSettings(req, res);
+    });
+    objRouter.post("/fvg-live/settings", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await saveFvgLiveSettings(req, res);
+    });
+    objRouter.post("/fvg-live/connection/test", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await testFvgLiveConnection(req, res);
+    });
+    objRouter.get("/fvg-live/latest-fvgs", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgLiveLatest(req, res);
+    });
+    objRouter.get("/fvg-live/quote", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgLiveQuote(req, res);
+    });
+    objRouter.get("/fvg-live/events", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await getFvgLiveEvents(req, res);
+    });
+    objRouter.post("/fvg-live/events/delete", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await deleteFvgLiveEvent(req, res);
+    });
+    objRouter.post("/fvg-live/events/clear", requireAuthApi, requireFreshPasswordApi, async (req, res) => {
+        await clearFvgLiveEvents(req, res);
     });
 
     objRouter.get("/account/delta-api-profiles", requireAuthApi, requireFreshPasswordApi, async (req, res) => {

@@ -50,6 +50,31 @@
         return Number(Math.min(1000000, Math.max(1, vRaw)).toFixed(2));
     }
 
+    function normalizeMaxSlPercentValue(pRaw, pFallback) {
+        var vRaw = Number(String(pRaw == null ? "" : pRaw).trim());
+        if (!Number.isFinite(vRaw) || vRaw <= 0) {
+            return pFallback == null ? 0.1 : pFallback;
+        }
+        return Number(Math.min(10, Math.max(0.01, vRaw)).toFixed(3));
+    }
+
+    function calculateMaxSlPoints(pPercent, pPrice) {
+        var vPercent = normalizeMaxSlPercentValue(pPercent, 0.1);
+        var vPrice = Number(pPrice);
+        if (!Number.isFinite(vPrice) || vPrice <= 0) { return 0; }
+        return Math.min(1000000, Math.max(1, Math.round((vPercent / 100) * vPrice)));
+    }
+
+    function formatMaxSlHint(pPercent, pPrice) {
+        var vPercentText = String(normalizeMaxSlPercentValue(pPercent, 0.1));
+        var vPrice = Number(pPrice);
+        var vPoints = calculateMaxSlPoints(pPercent, vPrice);
+        if (!vPoints || !Number.isFinite(vPrice) || vPrice <= 0) {
+            return vPercentText + "% · awaiting futures price";
+        }
+        return "≈ " + vPoints + " pts @ " + vPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
     function normalizeDirectionValue(pRaw) {
         var vText = String(pRaw == null ? "" : pRaw).trim().toLowerCase().replace(/[\s_-]+/g, "");
         return vText === "buy" || vText === "buyonly" ? "buy"
@@ -68,12 +93,17 @@
     var maxFvgPoints = Number.isFinite(vInitialMaxPoints) && vInitialMaxPoints >= 0 ? Math.min(1000000, vInitialMaxPoints) : 60;
     var tradeSideMode = body.getAttribute("data-fvg-trade-side") === "opposite" ? "opposite" : "same";
     var directionMode = normalizeDirectionValue(body.getAttribute("data-fvg-direction"));
-    var vMultiTypeAttr = String(body.getAttribute("data-fvg-multi-type") || "flat").trim().toLowerCase();
-    var multiType = (vMultiTypeAttr === "martingale" || vMultiTypeAttr === "step") ? vMultiTypeAttr : "flat";
+    var vMultiTypeAttr = String(body.getAttribute("data-fvg-multi-type") || "flat").trim().toLowerCase().replace(/[\s_-]+/g, "");
+    var multiType = (vMultiTypeAttr === "martingale2step" || vMultiTypeAttr === "martingale2") ? "martingale_2step"
+        : (vMultiTypeAttr === "martingale" || vMultiTypeAttr === "step") ? vMultiTypeAttr : "flat";
     var nextQty = normalizeNextQtyValue(body.getAttribute("data-fvg-next-qty"), startQty);
     var lossAmount = normalizeLossAmountValue(body.getAttribute("data-fvg-loss-amount"), 0);
     var recoveryMultiplier = normalizeRecoveryMultiplierValue(body.getAttribute("data-fvg-recovery-multiplier"), 1.5);
+    var maxSlPercent = normalizeMaxSlPercentValue(body.getAttribute("data-fvg-max-sl-percent"), 0.1);
     var maxSlPoints = normalizeMaxSlValue(body.getAttribute("data-fvg-max-sl"), 50);
+    var lossStreak = Math.floor(Number(body.getAttribute("data-fvg-loss-streak") || 0));
+    if (!Number.isFinite(lossStreak) || lossStreak < 0) { lossStreak = 0; }
+    var demoFuturesPrice = 0;
     var bNextQtyManuallyEdited = false;
 
     var autoTraderButton = document.getElementById("btnRollingFuturesDemoAutoTrader");
@@ -91,6 +121,7 @@
     var lossAmountInput = document.getElementById("txtFvgLossAmount");
     var recoveryMultiplierInput = document.getElementById("txtFvgRecoveryMultiplier");
     var maxSlInput = document.getElementById("txtFvgMaxSl");
+    var maxSlPointsHint = document.getElementById("fvgMaxSlPointsHint");
     var bidAskStatus = document.getElementById("fvgBidAskStatus");
     var pageStatus = document.getElementById("fvgPageStatus");
     var messageStatus = document.getElementById("fvgMessageStatus");
@@ -561,10 +592,15 @@
             if (directionSelect) { directionSelect.value = directionMode; }
         }
         if (pData.paperTradeMultiType !== undefined && pData.paperTradeMultiType !== null) {
-            var vMultiText = String(pData.paperTradeMultiType).trim().toLowerCase();
-            multiType = (vMultiText === "martingale" || vMultiText === "step") ? vMultiText : "flat";
+            var vMultiText = String(pData.paperTradeMultiType).trim().toLowerCase().replace(/[\s_-]+/g, "");
+            multiType = (vMultiText === "martingale2step" || vMultiText === "martingale2") ? "martingale_2step"
+                : (vMultiText === "martingale" || vMultiText === "step") ? vMultiText : "flat";
             if (multiType === "flat") { bNextQtyManuallyEdited = false; }
             if (multiTypeSelect) { multiTypeSelect.value = multiType; }
+        }
+        if (pData.paperTradeLossStreak !== undefined && pData.paperTradeLossStreak !== null) {
+            var vStreak = Math.floor(Number(pData.paperTradeLossStreak));
+            if (Number.isFinite(vStreak) && vStreak >= 0) { lossStreak = vStreak; }
         }
         if (pData.paperTradeNextQty !== undefined && pData.paperTradeNextQty !== null) {
             nextQty = normalizeNextQtyValue(pData.paperTradeNextQty, startQty);
@@ -582,9 +618,38 @@
             recoveryMultiplier = normalizeRecoveryMultiplierValue(pData.paperTradeRecoveryMultiplier, 1.5);
             if (recoveryMultiplierInput) { recoveryMultiplierInput.value = String(recoveryMultiplier); }
         }
+        if (pData.paperTradeMaxSlPercent !== undefined && pData.paperTradeMaxSlPercent !== null) {
+            maxSlPercent = normalizeMaxSlPercentValue(pData.paperTradeMaxSlPercent, 0.1);
+            setInputValueIfNotFocused(maxSlInput, maxSlPercent);
+        }
         if (pData.paperTradeMaxSlPoints !== undefined && pData.paperTradeMaxSlPoints !== null) {
             maxSlPoints = normalizeMaxSlValue(pData.paperTradeMaxSlPoints, 50);
-            if (maxSlInput) { maxSlInput.value = String(maxSlPoints); }
+        }
+        if (pData.maxSlPriceRef !== undefined && pData.maxSlPriceRef !== null && Number(pData.maxSlPriceRef) > 0) {
+            demoFuturesPrice = Number(pData.maxSlPriceRef);
+        }
+        if (pData.maxSlHint) {
+            if (maxSlPointsHint) { maxSlPointsHint.textContent = pData.maxSlHint; }
+        }
+        else {
+            syncMaxSlHint(demoFuturesPrice);
+        }
+    }
+
+    function setInputValueIfNotFocused(pInput, pValue) {
+        if (!pInput) { return; }
+        if (document.activeElement === pInput) { return; }
+        pInput.value = String(pValue);
+    }
+
+    function syncMaxSlHint(pPrice) {
+        var vPrice = Number(pPrice);
+        if (Number.isFinite(vPrice) && vPrice > 0) {
+            demoFuturesPrice = vPrice;
+            maxSlPoints = calculateMaxSlPoints(maxSlPercent, vPrice);
+        }
+        if (maxSlPointsHint) {
+            maxSlPointsHint.textContent = formatMaxSlHint(maxSlPercent, demoFuturesPrice);
         }
     }
 
@@ -600,7 +665,9 @@
             paperTradeNextQty: multiType === "flat" ? startQty : nextQty,
             paperTradeLossAmount: lossAmount,
             paperTradeRecoveryMultiplier: recoveryMultiplier,
-            paperTradeMaxSlPoints: maxSlPoints
+            paperTradeMaxSlPercent: maxSlPercent,
+            paperTradeMaxSlPoints: maxSlPoints,
+            paperTradeLossStreak: lossStreak
         }, pExtras || {});
     }
 
@@ -801,8 +868,9 @@
                     var vSymbol = String((objRow && (objRow.s || objRow.symbol)) || "").trim().toUpperCase();
                     if (vSymbol !== "BTCUSD") { return; }
                     var vMarkPrice = Number(objRow && (objRow.m !== undefined ? objRow.m : objRow.mark_price));
-                    if (Number.isFinite(vMarkPrice) && priceEl) {
-                        priceEl.textContent = vMarkPrice.toFixed(2);
+                    if (Number.isFinite(vMarkPrice) && vMarkPrice > 0) {
+                        if (priceEl) { priceEl.textContent = vMarkPrice.toFixed(2); }
+                        syncMaxSlHint(vMarkPrice);
                     }
                     // Compact Delta ticker quote array: [best_ask, ask_size, best_bid, bid_size, impact_mid].
                     var arrQuotes = Array.isArray(objRow && objRow.q) ? objRow.q : [];
@@ -977,7 +1045,12 @@
             : normalizeNextQtyValue(nextQtyInput ? nextQtyInput.value : nextQty, vQty);
         var vLossAmount = normalizeLossAmountValue(lossAmountInput ? lossAmountInput.value : lossAmount, lossAmount);
         var vRecoveryMultiplier = normalizeRecoveryMultiplierValue(recoveryMultiplierInput ? recoveryMultiplierInput.value : recoveryMultiplier, recoveryMultiplier);
-        var vMaxSlPoints = normalizeMaxSlValue(maxSlInput ? maxSlInput.value : maxSlPoints, maxSlPoints);
+        var vMaxSlPercent = normalizeMaxSlPercentValue(maxSlInput ? maxSlInput.value : maxSlPercent, maxSlPercent);
+        maxSlPercent = vMaxSlPercent;
+        var vMaxSlPoints = demoFuturesPrice > 0
+            ? calculateMaxSlPoints(vMaxSlPercent, demoFuturesPrice)
+            : normalizeMaxSlValue(maxSlPoints, 50);
+        syncMaxSlHint(demoFuturesPrice);
         try {
             var objData = await saveSettings({
                 startQty: vQty,
@@ -990,14 +1063,16 @@
                 paperTradeNextQty: vNextQty,
                 paperTradeLossAmount: vLossAmount,
                 paperTradeRecoveryMultiplier: vRecoveryMultiplier,
-                paperTradeMaxSlPoints: vMaxSlPoints
+                paperTradeMaxSlPercent: vMaxSlPercent,
+                paperTradeMaxSlPoints: vMaxSlPoints,
+                paperTradeLossStreak: lossStreak
             });
             syncPaperTradeSettings(objData);
-            setPageStatus("Paper Trade saved — TP " + tpMultiple + "X · Start Qty " + startQty + " · FVG Points " + minFvgPoints + "–" + maxFvgPoints + " · Trade Side " + (tradeSideMode === "opposite" ? "Opp Side" : "Same Side") + " · Direction " + (directionMode === "buy" ? "Buy Only" : directionMode === "sell" ? "Sell Only" : "Both") + " · Loss Amount " + lossAmount.toFixed(2) + " · Recovery " + recoveryMultiplier + "X · Max SL " + maxSlPoints + " pts.");
+            setPageStatus("Paper Trade saved — TP " + tpMultiple + "X · Start Qty " + startQty + " · FVG Points " + minFvgPoints + "–" + maxFvgPoints + " · Trade Side " + (tradeSideMode === "opposite" ? "Opp Side" : "Same Side") + " · Direction " + (directionMode === "buy" ? "Buy Only" : directionMode === "sell" ? "Sell Only" : "Both") + " · Loss Amount " + lossAmount.toFixed(2) + " · Recovery " + recoveryMultiplier + "X · Max SL " + maxSlPercent + "% (≈ " + maxSlPoints + " pts).");
             void loadOpenPositions(false);
         }
         catch (objError) {
-            syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode, paperTradeDirection: directionMode, paperTradeMultiType: multiType, paperTradeNextQty: nextQty, paperTradeLossAmount: lossAmount, paperTradeRecoveryMultiplier: recoveryMultiplier, paperTradeMaxSlPoints: maxSlPoints });
+            syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode, paperTradeDirection: directionMode, paperTradeMultiType: multiType, paperTradeNextQty: nextQty, paperTradeLossAmount: lossAmount, paperTradeRecoveryMultiplier: recoveryMultiplier, paperTradeMaxSlPercent: maxSlPercent, paperTradeMaxSlPoints: maxSlPoints, paperTradeLossStreak: lossStreak });
             setPageStatus("Unable to save paper trade settings: " + (objError instanceof Error ? objError.message : "Unknown error"));
         }
     }
@@ -1077,6 +1152,13 @@
             objEvent.preventDefault();
             if (recoveryMultiplierInput instanceof HTMLInputElement) { recoveryMultiplierInput.blur(); }
         }
+    });
+    maxSlInput?.addEventListener("input", function () {
+        var vRaw = Number(String(maxSlInput.value || "").trim());
+        if (Number.isFinite(vRaw) && vRaw > 0) {
+            maxSlPercent = normalizeMaxSlPercentValue(vRaw, maxSlPercent);
+        }
+        syncMaxSlHint(demoFuturesPrice);
     });
     maxSlInput?.addEventListener("change", function () {
         void savePaperTradeSettings();
@@ -1317,7 +1399,7 @@
 
     setAutoTraderUi(autoTraderEnabled);
     if (timeframeSelect) { timeframeSelect.value = timeframe; }
-    syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode, paperTradeDirection: directionMode, paperTradeMultiType: multiType, paperTradeNextQty: nextQty, paperTradeLossAmount: lossAmount, paperTradeRecoveryMultiplier: recoveryMultiplier, paperTradeMaxSlPoints: maxSlPoints });
+    syncPaperTradeSettings({ paperTradeTpMultiple: tpMultiple, paperTradeStartQty: startQty, paperTradeMinFvgPoints: minFvgPoints, paperTradeMaxFvgPoints: maxFvgPoints, paperTradeSideMode: tradeSideMode, paperTradeDirection: directionMode, paperTradeMultiType: multiType, paperTradeNextQty: nextQty, paperTradeLossAmount: lossAmount, paperTradeRecoveryMultiplier: recoveryMultiplier, paperTradeMaxSlPercent: maxSlPercent, paperTradeMaxSlPoints: maxSlPoints });
     void loadLogEvents("fvg", false);
     void loadLogEvents("crossover", false);
     void loadOpenPositions(false);

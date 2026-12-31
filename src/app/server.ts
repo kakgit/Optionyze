@@ -1,4 +1,4 @@
-import { loadLocalEnv } from "./load-env";
+﻿import { loadLocalEnv } from "./load-env";
 loadLocalEnv();
 
 import express from "express";
@@ -23,11 +23,15 @@ import {
     renderCalendarSpreadPage,
     renderOptionHedgedFuturesPage,
     renderFvgDemoPage,
+    renderFvgLivePage,
+    renderFvgOptionsDemoPage,
     renderArbitragePage
 } from "../api/controllers/strategyfo-paper-controller";
 import { renderManageTradesPage } from "../api/controllers/users-controller";
 import { buildOpenPositionsPayload, recoverRollingFuturesLtAutoTraderCycles, syncCoveredOptionsRenkoRuntimeAndMaybeAutoTrade, syncOptionsScalperRenkoRuntimeAndMaybeAutoTrade, syncCalendarSpreadRenkoRuntimeAndMaybeAutoTrade, syncOptionHedgedFuturesRenkoRuntimeAndMaybeAutoTrade } from "../api/controllers/rolling-futures-lt-controller";
 import { syncFvgDemoBackgroundScans } from "../api/controllers/fvg-demo-controller";
+import { syncFvgDemoBackgroundScans as syncFvgOptionsDemoBackgroundScans } from "../api/controllers/fvg-options-demo-controller";
+import { syncFvgLiveBackgroundScans } from "../api/controllers/fvg-live-controller";
 import { getArbitrageSnapshot } from "../services/arbitrage-scanner";
 import { loadRollingFuturesLtRuntime } from "../storage/rolling-futures-lt-runtime-store";
 import { ensureLiveTickerSymbols, getLiveMarketSnapshot } from "../strategies/rolling-options-pt-de/market-data";
@@ -121,11 +125,19 @@ async function bootstrap(): Promise<void> {
     await runnerManager.hydrate();
     await recoverRollingFuturesLtAutoTraderCycles();
     await syncFvgDemoBackgroundScans();
+    await syncFvgLiveBackgroundScans();
+    await syncFvgOptionsDemoBackgroundScans();
     await ensureTelegramWebhookRegistered();
 
     setInterval(() => {
         void syncFvgDemoBackgroundScans().catch((objError) => {
             console.error("[fvg-demo] Background scan loop failed:", objError instanceof Error ? objError.message : objError);
+        });
+        void syncFvgLiveBackgroundScans().catch((objError) => {
+            console.error("[fvg-live] Background scan loop failed:", objError instanceof Error ? objError.message : objError);
+        });
+        void syncFvgOptionsDemoBackgroundScans().catch((objError) => {
+            console.error("[fvg-options-demo] Background scan loop failed:", objError instanceof Error ? objError.message : objError);
         });
     }, 15000);
 
@@ -165,6 +177,8 @@ async function bootstrap(): Promise<void> {
     app.get("/calendar-spread", requireAuthPage, requireFreshPasswordPage, renderCalendarSpreadPage);
     app.get("/option-hedged-futures", requireAuthPage, requireFreshPasswordPage, renderOptionHedgedFuturesPage);
     app.get("/fvg-demo", requireAuthPage, requireFreshPasswordPage, renderFvgDemoPage);
+    app.get("/fvg-live", requireAuthPage, requireFreshPasswordPage, renderFvgLivePage);
+    app.get("/fvg-options-demo", requireAuthPage, requireFreshPasswordPage, renderFvgOptionsDemoPage);
     app.get("/arbitrage", requireAuthPage, requireFreshPasswordPage, renderArbitragePage);
 app.get("/manage-trades", requireAuthPage,
 requireFreshPasswordPage, requireAdminPage,

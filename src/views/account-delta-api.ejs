@@ -262,7 +262,8 @@
         }
 
         async function testProfile(pProfile) {
-            setPageStatus(`Testing Delta login for ${pProfile.referenceName}...`, "info");
+            const vExchangeLabel = String(pProfile.exchange || "").toLowerCase() === "shark-exchange" ? "Shark" : "Delta";
+            setPageStatus(`Testing ${vExchangeLabel} login for ${pProfile.referenceName}...`, "info");
             try {
                 const objResponse = await fetch(`/api/account/delta-api-profiles/${pProfile.profileId}/test-login`, {
                     method: "POST",
@@ -270,13 +271,13 @@
                 });
                 const objResult = await objResponse.json();
                 if (objResult.status !== "success") {
-                    throw new Error(objResult.message || "Delta login test failed.");
+                    throw new Error(objResult.message || `${vExchangeLabel} login test failed.`);
                 }
 
-                setPageStatus(objResult.message || `Delta login test succeeded for ${pProfile.referenceName}.`, "success");
+                setPageStatus(objResult.message || `${vExchangeLabel} login test succeeded for ${pProfile.referenceName}.`, "success");
             }
             catch (objError) {
-                setPageStatus(getErrorMessage(objError, "Delta login test failed."), "error");
+                setPageStatus(getErrorMessage(objError, `${vExchangeLabel} login test failed.`), "error");
             }
         }
 

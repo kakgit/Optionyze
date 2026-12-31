@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <%- include('partials/brand-head') %>
+    <link rel="stylesheet" href="/css/app-shell.css" />
+    <link rel="stylesheet" href="/css/account-menu.css" />
+    <link rel="stylesheet" href="/css/rolling-options-pt-de.css" />
+    <%
+        const vAssetVersion = String(Math.floor(Date.now() / 1000));
+        const fvgSharkApiProfiles = Array.isArray(fvgPayload.sharkApiProfiles) ? fvgPayload.sharkApiProfiles : [];
+        const fvgSharkHasProfiles = fvgSharkApiProfiles.length > 0;
+        const vFvgConnState = String(fvgPayload.connectionState || 'not_selected');
+        const vFvgConnLabelMap = {
+            not_selected: 'Not Connected',
+            checking: 'Checking...',
+            connected: 'Connected',
+            warning: 'Warning',
+            disconnected: 'Disconnected',
+            auth_failed: 'Auth Failed',
+            rate_limited: 'Rate Limited'
+        };
+        const fvgConnectionLabel = vFvgConnLabelMap[vFvgConnState] || 'Not Connected';
+    %>
+    <style>
+        .fvg-ticker-wrap { margin-right:auto; }
+        .fvg-controls { display:flex; flex-direction:column; gap:14px; }
+        .fvg-control-row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
+        .fvg-field { display:flex; flex-direction:column; gap:6px; min-width:180px; }
+        .fvg-field label { font-size:.9rem; font-weight:600; color:var(--app-muted); }
+        .fvg-max-sl-points-hint { margin-left:6px; font-size:.82rem; font-weight:500; color:var(--app-accent); }
+        .fvg-field select,
+        .fvg-field input {
+            min-height:42px;
+            padding:0 12px;
+            border-radius:12px;
+            border:1px solid var(--app-line-strong);
+            background:rgba(255,255,255,.03);
+            color:var(--app-text);
+            font:inherit;
+        }
+        .fvg-field input { width:140px; }
+        .fvg-result-grid,
+        .fvg-structure-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
+        .fvg-result-card { padding:16px; border-radius:16px; border:1px solid var(--app-line); background:rgba(255,255,255,.03); }
+        .fvg-result-card.fvg-bullish { border-color:rgba(134,239,172,.35); }
+        .fvg-result-card.fvg-bearish { border-color:rgba(255,181,181,.35); }
+        .fvg-result-title { margin:0 0 8px; font-size:1rem; }
+        .fvg-bullish .fvg-result-title { color:#86efac; }
+        .fvg-bearish .fvg-result-title { color:#ffb5b5; }
+        .fvg-swing-high .fvg-result-title { color:#93c5fd; }
+        .fvg-swing-low .fvg-result-title { color:#fbbf24; }
+        .fvg-range-value { font-size:1.15rem; font-weight:700; font-variant-numeric:tabular-nums; }
+        .fvg-range-meta { margin-top:6px; color:var(--app-muted); font-size:.85rem; }
+        .fvg-message-panel { padding:16px; }
+        .fvg-message-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+        .fvg-message-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-message-line { margin:5px 0; color:var(--app-muted); font-size:.9rem; line-height:1.45; }
+        .fvg-message-line.is-paused { color:var(--app-warn); font-weight:700; }
+        .fvg-page-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-log-status { flex:1; color:var(--app-muted); font-size:.85rem; }
+        .fvg-log-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
+        .fvg-positions-section { margin-top:14px; }
+        .fvg-positions-card-head {
+            display:flex;
+            align-items:center;
+            flex-wrap:wrap;
+            gap:12px;
+        }
+        .fvg-positions-card-head > h2 { margin-right:auto; }
+        .fvg-positions-status { color:var(--app-muted); font-size:.85rem; }
+        .fvg-positions-wrap { overflow:hidden; scrollbar-gutter:auto; }
+        .fvg-two-row-table { min-width:0; width:100%; table-layout:fixed; }
+        .fvg-two-row-table th,
+        .fvg-two-row-table td {
+            padding:8px 6px;
+            font-size:.8rem;
+            white-space:normal;
+            overflow-wrap:anywhere;
+            font-variant-numeric:tabular-nums;
+        }
+        .fvg-two-row-table thead th { line-height:1.25; }
+        .fvg-live-badge {
+            display:inline-flex;
+            align-items:center;
+            margin-left:10px;
+            padding:3px 10px;
+            border-radius:999px;
+            border:1px solid rgba(242,182,90,.4);
+            background:rgba(242,182,90,.1);
+            color:#fbbf24;
+            font-size:.74rem;
+            font-weight:700;
+            letter-spacing:.03em;
+            vertical-align:middle;
+        }
+        .fvg-live-badge.is-info {
+            border-color:rgba(147,197,253,.35);
+            background:rgba(147,197,253,.08);
+            color:#93c5fd;
+            margin-left:0;
+        }
+        .fvg-live-notice {
+            margin:0 0 2px;
+            padding:10px 14px;
+            border-radius:12px;
+            border:1px solid rgba(242,182,90,.28);
+            background:rgba(242,182,90,.07);
+            color:#fcd34d;
+            font-size:.85rem;
+            line-height:1.45;
+        }
+        .fvg-live-notice a,
+        .fvg-conn-hint a { color:#93c5fd; text-decoration:underline; }
+        .fvg-conn-box {
+            padding:14px;
+            border-radius:14px;
+            border:1px solid var(--app-line);
+            background:rgba(255,255,255,.02);
+            display:flex;
+            flex-direction:column;
+            gap:10px;
+        }
+        .fvg-profile-field select { min-width:260px; max-width:360px; }
+        .fvg-conn-status-wrap { display:flex; flex-direction:column; gap:5px; min-width:220px; flex:1; padding-bottom:2px; }
+        .fvg-conn-badge {
+            display:inline-flex;
+            align-items:center;
+            align-self:flex-start;
+            padding:4px 11px;
+            border-radius:999px;
+            font-size:.76rem;
+            font-weight:700;
+            border:1px solid var(--app-line-strong);
+            color:var(--app-muted);
+            background:rgba(255,255,255,.04);
+        }
+        .fvg-conn-badge[data-state="connected"] { border-color:rgba(134,239,172,.45); background:rgba(134,239,172,.12); color:#86efac; }
+        .fvg-conn-badge[data-state="checking"] { border-color:rgba(147,197,253,.4); background:rgba(147,197,253,.1); color:#93c5fd; }
+        .fvg-conn-badge[data-state="warning"],
+        .fvg-conn-badge[data-state="rate_limited"] { border-color:rgba(251,191,36,.45); background:rgba(251,191,36,.12); color:#fbbf24; }
+        .fvg-conn-badge[data-state="auth_failed"],
+        .fvg-conn-badge[data-state="disconnected"] { border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.12); color:#f87171; }
+        .fvg-conn-message { font-size:.8rem; color:var(--app-muted); line-height:1.4; overflow-wrap:anywhere; }
+        .fvg-conn-hint { font-size:.8rem; color:var(--app-muted); line-height:1.4; }
+        #btnFvgLiveOrdersArmed { min-height:42px; width:auto; padding:0 16px; }
+        #btnFvgLiveOrdersArmed.is-armed {
+            background:rgba(248,113,113,.18);
+            border:1px solid rgba(248,113,113,.65);
+            color:#fca5a5;
+            font-weight:700;
+        }
+        #btnFvgSharkTestConnection { min-height:42px; width:auto; padding:0 16px; }
+        @media (max-width:1100px) {
+            .fvg-log-grid { grid-template-columns:1fr; }
+        }
+        @media (max-width:800px) {
+            .fvg-result-grid,
+            .fvg-structure-grid { grid-template-columns:1fr; }
+        }
+    </style>
+</head>
+<body class="app-page"
+      data-fvg-auto-trader-enabled="<%= fvgAutoTraderEnabled ? 'true' : 'false' %>"
+      data-fvg-timeframe="<%= fvgTimeframe %>"
+      data-fvg-tp-multiple="<%= fvgPayload.paperTradeTpMultiple || 2 %>"
+      data-fvg-start-qty="<%= fvgPayload.paperTradeStartQty || 3 %>"
+      data-fvg-min-points="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>"
+      data-fvg-max-points="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>"
+      data-fvg-trade-side="<%= fvgPayload.paperTradeSideMode || 'same' %>"
+      data-fvg-direction="<%= fvgPayload.paperTradeDirection || 'both' %>"
+      data-fvg-multi-type="<%= fvgPayload.paperTradeMultiType || 'flat' %>"
+      data-fvg-next-qty="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 3) : fvgPayload.paperTradeNextQty %>"
+      data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>"
+      data-fvg-recovery-multiplier="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>"
+      data-fvg-max-sl="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>"
+      data-fvg-max-sl-percent="<%= fvgPayload.paperTradeMaxSlPercent === undefined ? 0.1 : fvgPayload.paperTradeMaxSlPercent %>"
+      data-fvg-loss-streak="<%= fvgPayload.paperTradeLossStreak === undefined ? 0 : fvgPayload.paperTradeLossStreak %>"
+      data-fvg-buffer-points="<%= fvgPayload.stopLimitBufferPoints === undefined ? 10 : fvgPayload.stopLimitBufferPoints %>"
+      data-fvg-live-orders-armed="<%= fvgPayload.liveOrdersArmed === true ? 'true' : 'false' %>"
+      data-fvg-selected-api-profile-id="<%= fvgPayload.selectedApiProfileId || '' %>">
+    <div class="app-layout">
+        <%- include('partials/app-header', { currentAccount }) %>
+
+        <section class="rolling-demo-section rolling-manual-settings-section" id="fvgManualSettingsSection">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head">
+                    <h2 class="rolling-manual-settings-title">Manual Settings <span class="fvg-live-badge">FVG Live · Shark</span></h2>
+                    <div class="rolling-pos-trg-section fvg-ticker-wrap">
+                        <div class="rolling-pos-trg-ticker" id="fvgLiveTicker">
+                            <span class="rolling-pos-trg-ticker-label">BTCUSDT</span>
+                            <strong data-pos-trg-ticker-price><%= fvgPayload.quote ? Number(fvgPayload.quote.lastPrice || fvgPayload.quote.midPrice).toFixed(2) : '--' %></strong>
+                            <span class="rolling-pos-trg-ticker-vs" data-pos-trg-ticker-bidask><%= fvgPayload.quote ? ('Bid ' + Number(fvgPayload.quote.bestBid).toFixed(2) + ' · Ask ' + Number(fvgPayload.quote.bestAsk).toFixed(2)) : 'Bid -- · Ask --' %></span>
+                            <span class="rolling-pos-trg-ticker-vs" data-pos-trg-ticker-vs><%= fvgAutoTraderEnabled ? 'Connecting...' : 'Auto Trader OFF' %></span>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-card-tools" aria-label="Manual Settings">
+                        <button class="rolling-demo-btn <%= fvgAutoTraderEnabled ? 'primary' : 'warn' %>" type="button" id="btnFvgLiveAutoTrader" title="Toggle Auto Trader: runs Shark BTCUSDT FVG signal scans and live strategy cycles when Live Orders Armed is ON" aria-label="Toggle Auto Trader" style="width:auto">Auto Trader - <%= fvgAutoTraderEnabled ? 'ON' : 'OFF' %></button>
+                        <button class="rolling-manual-settings-collapse-btn is-collapsed" type="button" id="btnManualSettingsCollapse" title="Expand Manual Settings" aria-label="Expand Manual Settings" aria-expanded="false">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M7 9l5 5 5-5" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="rolling-manual-settings-body is-collapsed" id="rollingManualSettingsBody">
+                    <div class="fvg-controls" id="fvgLiveControls">
+                        <div class="fvg-live-notice">
+                            <strong>FVG Live (Step 3):</strong> Real orders on Shark Exchange <strong>BTCUSDT</strong> using your <strong>INR</strong> futures wallet at <strong>150x ISOLATED</strong> leverage (no preference API call). Select a <strong>Shark Exchange</strong> API profile, Test Connection, then enable <strong>Auto Trader</strong> + <strong>Live Orders Armed</strong> to place FVG strategy LIMIT orders with attached STOP_MARKET TP/SL (buffered by <strong><%= fvgPayload.stopLimitBufferPoints === undefined ? 10 : fvgPayload.stopLimitBufferPoints %> pts</strong>, no unfilled-order timeout). Only strategy-owned orders are ever cancelled; exact net P&amp;L is reconciled from Shark trade history. <% if (!fvgSharkHasProfiles) { %><br /><a href="/account/delta-exchange-api" target="_blank" rel="noopener">Add a Shark Exchange API key profile here →</a> (choose Exchange = <strong>Shark Exchange</strong>, Futures read/trade permission, no withdrawal needed).<% } %>
+                        </div>
+                        <div class="fvg-conn-box">
+                            <div class="fvg-control-row">
+                                <div class="fvg-field fvg-profile-field">
+                                    <label for="ddlFvgSharkApiProfile">Shark API Profile</label>
+                                    <select id="ddlFvgSharkApiProfile" title="Lists only Shark Exchange API profiles for your account. FVG Live never uses Delta API keys.">
+                                        <option value="">— Select Shark API Profile —</option>
+                                        <% fvgSharkApiProfiles.forEach(function (objProfile) { %>
+                                        <option value="<%= objProfile.profileId %>" <%= objProfile.profileId === String(fvgPayload.selectedApiProfileId || '') ? 'selected' : '' %>><%= objProfile.referenceName %><%= objProfile.maskedApiKey ? (' (' + objProfile.maskedApiKey + ')') : '' %></option>
+                                        <% }); %>
+                                    </select>
+                                </div>
+                                <button type="button" class="rolling-demo-btn primary" id="btnFvgSharkTestConnection" title="Run a read-only Shark futures wallet check (GET /v1/wallet/futures-wallet/details)">Test Connection</button>
+                                <button type="button" class="rolling-demo-btn warn <%= fvgPayload.liveOrdersArmed === true ? 'is-armed' : '' %>" id="btnFvgLiveOrdersArmed" title="Persisted Live Orders Armed switch (default OFF). When ON with Auto Trader ON and a connected Shark profile, real BTCUSDT strategy orders are placed at 150x ISOLATED. Changing API profile turns this OFF.">Live Orders Armed - <%= fvgPayload.liveOrdersArmed === true ? 'ON' : 'OFF' %></button>
+                                <div class="fvg-conn-status-wrap">
+                                    <span class="fvg-conn-badge" id="fvgSharkConnectionBadge" data-state="<%= fvgPayload.connectionState || 'not_selected' %>"><%= fvgConnectionLabel %></span>
+                                    <div class="fvg-conn-message" id="fvgSharkConnectionMessage"><%= fvgPayload.connectionMessage || 'Select a Shark Exchange API profile to connect.' %></div>
+                                </div>
+                            </div>
+                            <div class="fvg-conn-hint">
+                                Only <code>shark-exchange</code> profiles are shown (Delta keys are never used here). Secrets stay on the server. Selecting or changing a profile runs a read-only wallet check and switches Live Orders Armed OFF. Need keys? <a href="/account/delta-exchange-api" target="_blank" rel="noopener">Open Crypto Exchange API settings →</a>
+                            </div>
+                        </div>
+                        <div class="fvg-control-row">
+                            <div class="fvg-field">
+                                <label for="ddlFvgTimeframe">Time Frame</label>
+                                <select id="ddlFvgTimeframe">
+                                    <% fvgTimeframeOptions.forEach(function (objOption) { %>
+                                    <option value="<%= objOption.value %>" <%= objOption.value === fvgTimeframe ? 'selected' : '' %>><%= objOption.label %></option>
+                                    <% }); %>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgStartQty">Start Qty (Lots)</label>
+                                <input type="text" inputmode="numeric" id="txtFvgStartQty" value="<%= fvgPayload.paperTradeStartQty || 3 %>" title="BTCUSDT lots (1 lot = 0.001 BTC). Shark minimum notional is 115 USDT (~3 lots); orders below the minimum are skipped, never inflated." aria-label="Start Qty in lots" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMinPoints">FVG Min Points</label>
+                                <input type="text" inputmode="numeric" id="txtFvgMinPoints" value="<%= fvgPayload.paperTradeMinFvgPoints === undefined ? 30 : fvgPayload.paperTradeMinFvgPoints %>" title="Minimum FVG gap in points required for a trade signal" aria-label="FVG minimum gap in points" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMaxPoints">FVG Max Points</label>
+                                <input type="text" inputmode="numeric" id="txtFvgMaxPoints" value="<%= fvgPayload.paperTradeMaxFvgPoints === undefined ? 60 : fvgPayload.paperTradeMaxFvgPoints %>" title="Maximum FVG gap in points allowed for a trade signal" aria-label="FVG maximum gap in points" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="ddlFvgTradeSide">Trade Side</label>
+                                <select id="ddlFvgTradeSide" title="Same Side follows the FVG direction; Opp Side inverts BUY/SELL (BUY @ Bearish top, SELL @ Bullish bottom)">
+                                    <option value="same" <%= fvgPayload.paperTradeSideMode === 'opposite' ? '' : 'selected' %>>Same Side</option>
+                                    <option value="opposite" <%= fvgPayload.paperTradeSideMode === 'opposite' ? 'selected' : '' %>>Opp Side</option>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgTpMultiple">TP Multiple</label>
+                                <input type="text" inputmode="numeric" id="txtFvgTpMultiple" value="<%= Math.min(5, Math.max(1, Math.round(Number(fvgPayload.paperTradeTpMultiple) || 2))) %>" title="Take profit as a multiple of FVG box height (1X to 5X)" aria-label="TP multiple of FVG box height, 1 to 5" />
+                            </div>
+                            <div class="fvg-page-status" id="fvgPageStatus"><%= fvgPayload.statusText %></div>
+                            <div class="fvg-page-status" id="fvgBidAskStatus"><%= fvgPayload.quote ? ('Bid ' + Number(fvgPayload.quote.bestBid).toFixed(2) + ' · Ask ' + Number(fvgPayload.quote.bestAsk).toFixed(2)) : 'Bid -- · Ask --' %></div>
+                        </div>
+                        <div class="fvg-control-row">
+                            <div class="fvg-field">
+                                <label for="ddlFvgDirection">Direction</label>
+                                <select id="ddlFvgDirection" title="Limit which trade sides can be taken when live trading is enabled">
+                                    <option value="both" <%= fvgPayload.paperTradeDirection !== 'buy' && fvgPayload.paperTradeDirection !== 'sell' ? 'selected' : '' %>>Both</option>
+                                    <option value="buy" <%= fvgPayload.paperTradeDirection === 'buy' ? 'selected' : '' %>>Buy Only</option>
+                                    <option value="sell" <%= fvgPayload.paperTradeDirection === 'sell' ? 'selected' : '' %>>Sell Only</option>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
+                                <label for="ddlFvgMultiType">Multi Type</label>
+                                <select id="ddlFvgMultiType" title="Money management mode for the next trade quantity">
+                                    <option value="flat" <%= (fvgPayload.paperTradeMultiType !== 'martingale' && fvgPayload.paperTradeMultiType !== 'martingale_2step' && fvgPayload.paperTradeMultiType !== 'step') ? 'selected' : '' %>>Flat</option>
+                                    <option value="martingale" <%= fvgPayload.paperTradeMultiType === 'martingale' ? 'selected' : '' %>>Martingale</option>
+                                    <option value="martingale_2step" <%= fvgPayload.paperTradeMultiType === 'martingale_2step' ? 'selected' : '' %>>Martingale - 2 Step</option>
+                                    <option value="step" <%= fvgPayload.paperTradeMultiType === 'step' ? 'selected' : '' %>>Step</option>
+                                </select>
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgNextQty">Next Qty</label>
+                                <input type="text" inputmode="numeric" id="txtFvgNextQty" value="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 3) : fvgPayload.paperTradeNextQty %>" title="Quantity in lots for the next trade (1 lot = 0.001 BTC)" aria-label="Next trade quantity in lots" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgLossAmount">Loss Amount (USDT)</label>
+                                <input type="text" inputmode="decimal" id="txtFvgLossAmount" value="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>" title="Cumulative net loss in USDT used for loss recovery TP calculations" aria-label="Cumulative net loss amount in USDT" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgRecoveryMultiplier">Loss Recovery X</label>
+                                <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, target net profit = this multiple × Loss Amount; whichever of this TP and the TP Multiple level is hit first applies" aria-label="Loss recovery net profit multiple of Loss Amount" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgMaxSl">Max SL (%) <span class="fvg-max-sl-points-hint" id="fvgMaxSlPointsHint"><%= fvgPayload.maxSlHint || '' %></span></label>
+                                <input type="text" inputmode="decimal" id="txtFvgMaxSl" value="<%= fvgPayload.paperTradeMaxSlPercent === undefined ? 0.1 : fvgPayload.paperTradeMaxSlPercent %>" title="Maximum SL as a percentage of the live BTC futures price (e.g. 0.1, 0.5, 1, 2); converted to whole points and used to cap the FVG SL when placing the order" aria-label="Maximum stop loss percentage of futures price" />
+                            </div>
+                            <div class="fvg-field">
+                                <label for="txtFvgStopLimitBuffer">Stop-Limit Buffer (pts)</label>
+                                <input type="text" inputmode="numeric" id="txtFvgStopLimitBuffer" value="<%= fvgPayload.stopLimitBufferPoints === undefined ? 10 : fvgPayload.stopLimitBufferPoints %>" title="Points to shift attached Shark STOP_MARKET TP/SL triggers closer to entry to offset market-protection slippage (default 10)" aria-label="Stop-limit protective trigger buffer in points" />
+                            </div>
+                        </div>
+
+                        <div class="fvg-structure-grid">
+                            <div class="fvg-result-card fvg-swing-high">
+                                <h3 class="fvg-result-title">Latest Swing High</h3>
+                                <div class="fvg-range-value" id="fvgSwingHighPrice"><%= fvgPayload.swingHigh ? fvgPayload.swingHigh.priceText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgSwingHighMeta"><%= fvgPayload.swingHigh ? fvgPayload.swingHigh.datetime : 'No confirmed swing in the last 20 completed candles' %></div>
+                            </div>
+                            <div class="fvg-result-card fvg-swing-low">
+                                <h3 class="fvg-result-title">Latest Swing Low</h3>
+                                <div class="fvg-range-value" id="fvgSwingLowPrice"><%= fvgPayload.swingLow ? fvgPayload.swingLow.priceText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgSwingLowMeta"><%= fvgPayload.swingLow ? fvgPayload.swingLow.datetime : 'No confirmed swing in the last 20 completed candles' %></div>
+                            </div>
+                        </div>
+
+                        <div class="fvg-result-grid">
+                            <div class="fvg-result-card fvg-bullish">
+                                <h3 class="fvg-result-title">Latest Bullish FVG Range</h3>
+                                <div class="fvg-range-value" id="fvgBullishRange"><%= fvgPayload.bullish ? fvgPayload.bullish.rangeText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgBullishMeta"><%= fvgPayload.bullish ? ('Gap ' + fvgPayload.bullish.gapText + ' · ' + fvgPayload.bullish.datetime) : 'No FVG in the last 20 completed candles' %></div>
+                            </div>
+                            <div class="fvg-result-card fvg-bearish">
+                                <h3 class="fvg-result-title">Latest Bearish FVG Range</h3>
+                                <div class="fvg-range-value" id="fvgBearishRange"><%= fvgPayload.bearish ? fvgPayload.bearish.rangeText : '--' %></div>
+                                <div class="fvg-range-meta" id="fvgBearishMeta"><%= fvgPayload.bearish ? ('Gap ' + fvgPayload.bearish.gapText + ' · ' + fvgPayload.bearish.datetime) : 'No FVG in the last 20 completed candles' %></div>
+                            </div>
+                        </div>
+
+                        <div class="app-panel fvg-message-panel">
+                            <div class="fvg-message-head">
+                                <div class="rolling-demo-manual-title">FVG Messages</div>
+                                <div class="fvg-message-status" id="fvgMessageStatus"><%= fvgPayload.statusText %></div>
+                            </div>
+                            <div id="fvgMessages">
+                                <% fvgPayload.messages.forEach(function (strMessage) { %>
+                                <div class="fvg-message-line <%= String(strMessage).indexOf('Auto Trader OFF') === 0 ? 'is-paused' : '' %>"><%= strMessage %></div>
+                                <% }); %>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section fvg-positions-section" id="fvgLiveOpenPositionsSection">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head fvg-positions-card-head">
+                    <h2>Futures Open Positions</h2>
+                    <span class="fvg-live-badge is-info">Shark · BTCUSDT</span>
+                    <div class="fvg-positions-status" id="fvgLivePositionsStatus">150x ISOLATED · INR wallet · 10 pts buffer · no unfilled timeout</div>
+                </div>
+                <div class="rolling-demo-table-wrap fvg-positions-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-open fvg-positions-table fvg-two-row-table">
+                        <thead>
+                            <tr>
+                                <th>Contract</th>
+                                <th>Status</th>
+                                <th>Side</th>
+                                <th>Qty</th>
+                                <th>Entry / Limit</th>
+                                <th>SL / Trigger</th>
+                                <th>TP / Trigger</th>
+                                <th>Mark</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fvgLiveOpenPositionsBody">
+                            <tr>
+                                <td colspan="8" class="rolling-demo-empty">No live position or pending entry order yet. Enable Auto Trader + Live Orders Armed with a connected Shark profile to place FVG strategy orders.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section fvg-positions-section" id="fvgLiveClosedPositionsSection">
+            <div class="app-panel rolling-demo-card">
+                <div class="rolling-demo-card-head fvg-positions-card-head">
+                    <h2>Futures Closed Positions</h2>
+                    <span class="fvg-live-badge is-info">Shark · Net USDT P&amp;L</span>
+                    <div class="fvg-positions-status" id="fvgLiveClosedPositionsStatus">Realized P&amp;L minus fees from Shark trade history</div>
+                </div>
+                <div class="rolling-demo-table-wrap fvg-positions-wrap">
+                    <table class="rolling-demo-table rolling-demo-table-closed fvg-positions-table fvg-two-row-table">
+                        <thead>
+                            <tr>
+                                <th>Executed DT</th>
+                                <th>Symbol</th>
+                                <th>Side</th>
+                                <th>Qty</th>
+                                <th>Buy Price</th>
+                                <th>Sell Price</th>
+                                <th>Net P &amp; L</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fvgLiveClosedPositionsBody">
+                            <tr>
+                                <td colspan="7" class="rolling-demo-empty">No live closed positions yet. Reconciled Shark strategy trades with exact net P&amp;L (including fees) appear here.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="rolling-demo-section" id="fvgLogsSection">
+            <div class="fvg-log-grid">
+                <div class="app-panel rolling-demo-card">
+                    <div class="rolling-demo-card-head">
+                        <h2>FVG Log</h2>
+                        <div class="fvg-log-status" id="fvgLogStatus"></div>
+                        <div class="rolling-demo-card-tools">
+                            <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgLiveRefreshEvents" title="Refresh FVG log" aria-label="Refresh FVG log">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                    <path d="M21 3v6h-6" />
+                                </svg>
+                            </button>
+                            <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgLiveClearEvents" title="Delete all FVG log messages" aria-label="Delete all FVG log messages">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M3 6h18" />
+                                    <path d="M8 6V4h8v2" />
+                                    <path d="M19 6l-1 14H6L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-event-log" id="fvgLiveEventLog">
+                        <div class="rolling-demo-event-empty">No FVG messages yet.</div>
+                    </div>
+                </div>
+
+                <div class="app-panel rolling-demo-card">
+                    <div class="rolling-demo-card-head">
+                        <h2>FVG Crossover Log</h2>
+                        <div class="fvg-log-status" id="fvgCrossoverLogStatus"></div>
+                        <div class="rolling-demo-card-tools">
+                            <button class="rolling-demo-icon-btn primary" type="button" id="btnFvgLiveRefreshCrossovers" title="Refresh FVG crossover log" aria-label="Refresh FVG crossover log">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                    <path d="M21 3v6h-6" />
+                                </svg>
+                            </button>
+                            <button class="rolling-demo-icon-btn warn" type="button" id="btnFvgLiveClearCrossovers" title="Delete all FVG crossover messages" aria-label="Delete all FVG crossover messages">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M3 6h18" />
+                                    <path d="M8 6V4h8v2" />
+                                    <path d="M19 6l-1 14H6L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="rolling-demo-event-log" id="fvgLiveCrossoverLog">
+                        <div class="rolling-demo-event-empty">No FVG crossover messages yet.</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script src="/js/fvg-live.js?v=<%= vAssetVersion %>"></script>
+</body>
+</html>

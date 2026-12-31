@@ -7,6 +7,7 @@ import {
     listDeltaApiProfiles,
     updateDeltaApiProfile
 } from "../../storage/delta-api-profile-store";
+import { SharkFuturesApiError, testSharkFuturesConnection } from "../../services/shark-futures-client";
 
 export async function listDeltaApiProfilesController(req: Request, res: Response): Promise<void> {
     const vAccountId = getAccountId(req);
@@ -105,6 +106,36 @@ export async function testDeltaApiProfileLoginController(req: Request, res: Resp
         const objProfile = await getDeltaApiProfile(vAccountId, vProfileId);
         if (!objProfile) {
             throw new Error("API credential profile not found.");
+        }
+
+        if (String(objProfile.exchange || "").trim().toLowerCase() === "shark-exchange") {
+            try {
+                const objWallet = await testSharkFuturesConnection({
+                    apiKey: objProfile.apiKey,
+                    apiSecret: objProfile.apiSecret
+                });
+                res.json({
+                    status: "success",
+                    message: `Shark futures login test succeeded for ${objProfile.referenceName} (USDT wallet: ${objWallet.walletBalance} ${objWallet.marginAsset}, available: ${objWallet.withdrawableBalance} ${objWallet.marginAsset}).`,
+                    data: {
+                        exchange: "shark-exchange",
+                        marginAsset: objWallet.marginAsset,
+                        walletBalance: objWallet.walletBalance,
+                        marginBalance: objWallet.marginBalance,
+                        withdrawableBalance: objWallet.withdrawableBalance,
+                        lockedBalance: objWallet.lockedBalance
+                    }
+                });
+            }
+            catch (objSharkError) {
+                const objFriendly = await getFriendlySharkLoginError(objSharkError);
+                res.json({
+                    status: objFriendly.status,
+                    message: objFriendly.message,
+                    data: objFriendly.data
+                });
+            }
+            return;
         }
 
         const objClient = await new DeltaRestClient(objProfile.apiKey, objProfile.apiSecret);
@@ -212,6 +243,38 @@ async function getFriendlyDeltaLoginError(pError: unknown): Promise<{ status: st
         status: "danger",
         message: vRawMessage,
         data: pError
+    };
+}
+
+async function getFriendlySharkLoginError(pError: unknown): Promise<{ status: string; message: string; data: unknown }> {
+    const vRawMessage = getErrorMessage(pError, "Error testing Shark futures login.");
+    const vNormalized = vRawMessage.toLowerCase();
+    const vCode = pError instanceof SharkFuturesApiError ? pError.code : "";
+    const vHttpStatus = pError instanceof SharkFuturesApiError ? pError.httpStatus : 0;
+
+    const bAuthLike = vHttpStatus === 401 || vHttpStatus === 403
+        || vNormalized.includes("unauthorized")
+        || vNormalized.includes("forbidden")
+        || vNormalized.includes("signature")
+        || vNormalized.includes("api key")
+        || vNormalized.includes("api-key")
+        || vNormalized.includes("whitelist")
+        || vNormalized.includes("permission");
+
+    if (bAuthLike) {
+        const vOutboundIp = await getOutboundPublicIp().catch(() => "");
+        const vIpHint = vOutboundIp ? ` Server public IP: ${vOutboundIp}.` : "";
+        return {
+            status: "warning",
+            message: `Shark rejected this futures login test: ${vRawMessage} Check that the API key is active with Futures read/trade permission (withdrawal is not needed) and that any IP restriction matches this server.${vIpHint}`,
+            data: { exchange: "shark-exchange", code: vCode, httpStatus: vHttpStatus }
+        };
+    }
+
+    return {
+        status: "warning",
+        message: `Shark futures login test failed: ${vRawMessage}`,
+        data: { exchange: "shark-exchange", code: vCode, httpStatus: vHttpStatus }
     };
 }
 

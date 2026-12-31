@@ -17,6 +17,7 @@
         .fvg-control-row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
         .fvg-field { display:flex; flex-direction:column; gap:6px; min-width:180px; }
         .fvg-field label { font-size:.9rem; font-weight:600; color:var(--app-muted); }
+        .fvg-max-sl-points-hint { margin-left:6px; font-size:.82rem; font-weight:500; color:var(--app-accent); }
         .fvg-field select,
         .fvg-field input {
             min-height:42px;
@@ -181,7 +182,9 @@
       data-fvg-next-qty="<%= fvgPayload.paperTradeNextQty === undefined ? (fvgPayload.paperTradeStartQty || 1) : fvgPayload.paperTradeNextQty %>"
       data-fvg-loss-amount="<%= fvgPayload.paperTradeLossAmount === undefined ? 0 : fvgPayload.paperTradeLossAmount %>"
       data-fvg-recovery-multiplier="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>"
-      data-fvg-max-sl="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>">
+      data-fvg-max-sl="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>"
+      data-fvg-max-sl-percent="<%= fvgPayload.paperTradeMaxSlPercent === undefined ? 0.1 : fvgPayload.paperTradeMaxSlPercent %>"
+      data-fvg-loss-streak="<%= fvgPayload.paperTradeLossStreak === undefined ? 0 : fvgPayload.paperTradeLossStreak %>">
     <div class="app-layout">
         <%- include('partials/app-header', { currentAccount }) %>
 
@@ -254,8 +257,9 @@
                             <div class="fvg-field">
                                 <label for="ddlFvgMultiType">Multi Type</label>
                                 <select id="ddlFvgMultiType" title="Money management mode for the next trade quantity">
-                                    <option value="flat" <%= (fvgPayload.paperTradeMultiType !== 'martingale' && fvgPayload.paperTradeMultiType !== 'step') ? 'selected' : '' %>>Flat</option>
+                                    <option value="flat" <%= (fvgPayload.paperTradeMultiType !== 'martingale' && fvgPayload.paperTradeMultiType !== 'martingale_2step' && fvgPayload.paperTradeMultiType !== 'step') ? 'selected' : '' %>>Flat</option>
                                     <option value="martingale" <%= fvgPayload.paperTradeMultiType === 'martingale' ? 'selected' : '' %>>Martingale</option>
+                                    <option value="martingale_2step" <%= fvgPayload.paperTradeMultiType === 'martingale_2step' ? 'selected' : '' %>>Martingale - 2 Step</option>
                                     <option value="step" <%= fvgPayload.paperTradeMultiType === 'step' ? 'selected' : '' %>>Step</option>
                                 </select>
                             </div>
@@ -272,8 +276,8 @@
                                 <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, target net profit = this multiple × Loss Amount; whichever of this TP and the TP Multiple level is hit first applies" aria-label="Loss recovery net profit multiple of Loss Amount" />
                             </div>
                             <div class="fvg-field">
-                                <label for="txtFvgMaxSl">Max SL</label>
-                                <input type="text" inputmode="decimal" id="txtFvgMaxSl" value="<%= fvgPayload.paperTradeMaxSlPoints === undefined ? 50 : fvgPayload.paperTradeMaxSlPoints %>" title="Maximum SL distance in price points from entry; caps the FVG SL when it is farther away" aria-label="Maximum stop loss points from entry" />
+                                <label for="txtFvgMaxSl">Max SL (%) <span class="fvg-max-sl-points-hint" id="fvgMaxSlPointsHint"><%= fvgPayload.maxSlHint || '' %></span></label>
+                                <input type="text" inputmode="decimal" id="txtFvgMaxSl" value="<%= fvgPayload.paperTradeMaxSlPercent === undefined ? 0.1 : fvgPayload.paperTradeMaxSlPercent %>" title="Maximum SL as a percentage of the live BTC futures price (e.g. 0.1, 0.5, 1, 2); converted to whole points and used to cap the FVG SL when placing the order" aria-label="Maximum stop loss percentage of futures price" />
                             </div>
                         </div>
 

@@ -191,7 +191,9 @@ const gStrategyNames: Record<RollingFuturesLtStrategyCode, string> = {
     "straddle-demo": "Straddle Demo",
     "calendar-spread": "Calendar Spread",
     "option-hedged-futures": "Option Hedged Futures",
-    "fvg-demo": "FVG Demo"
+    "fvg-demo": "FVG Demo",
+    "fvg-live": "FVG Live",
+    "fvg-options-demo": "FVG Options Demo"
 };
 const gFutureLimitRetryDelayMs = 5000;
 const gFutureLimitRetryCount = 5;
@@ -1834,7 +1836,7 @@ function resolveRollingFuturesExpiryDateByModeFromBaseDate(pExpiryMode: string, 
     return formatIsoDateFromParts(objDate.getUTCFullYear(), objDate.getUTCMonth(), objDate.getUTCDate());
 }
 
-function resolveRollingFuturesExpiryDateByMode(pExpiryMode: string): string {
+export function resolveRollingFuturesExpiryDateByMode(pExpiryMode: string): string {
     return resolveRollingFuturesExpiryDateByModeFromBaseDate(
         pExpiryMode,
         getCurrentDeltaUiDateTimeParts().date
