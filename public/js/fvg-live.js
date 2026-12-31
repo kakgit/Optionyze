@@ -90,6 +90,12 @@
                 : "both";
     }
 
+    function normalizeMultiTypeValue(pRaw) {
+        var vText = String(pRaw == null ? "" : pRaw).trim().toLowerCase().replace(/[\s_-]+/g, "");
+        return (vText === "martingale2step" || vText === "martingale2") ? "martingale_2step"
+            : (vText === "martingale" || vText === "step") ? vText : "flat";
+    }
+
     var body = document.body;
     var autoTraderEnabled = body.getAttribute("data-fvg-auto-trader-enabled") === "true";
     var timeframe = body.getAttribute("data-fvg-timeframe") || "5m";
@@ -101,9 +107,7 @@
     var maxFvgPoints = Number.isFinite(vInitialMaxPoints) && vInitialMaxPoints >= 0 ? Math.min(1000000, vInitialMaxPoints) : 60;
     var tradeSideMode = body.getAttribute("data-fvg-trade-side") === "opposite" ? "opposite" : "same";
     var directionMode = normalizeDirectionValue(body.getAttribute("data-fvg-direction"));
-    var vMultiTypeAttr = String(body.getAttribute("data-fvg-multi-type") || "flat").trim().toLowerCase().replace(/[\s_-]+/g, "");
-    var multiType = (vMultiTypeAttr === "martingale2step" || vMultiTypeAttr === "martingale2") ? "martingale_2step"
-        : (vMultiTypeAttr === "martingale" || vMultiTypeAttr === "step") ? vMultiTypeAttr : "flat";
+    var multiType = normalizeMultiTypeValue(body.getAttribute("data-fvg-multi-type"));
     var lossStreak = Math.floor(Number(body.getAttribute("data-fvg-loss-streak") || 0));
     if (!Number.isFinite(lossStreak) || lossStreak < 0) { lossStreak = 0; }
     var nextQty = normalizeNextQtyValue(body.getAttribute("data-fvg-next-qty"), startQty);
@@ -626,9 +630,7 @@
             if (directionSelect && document.activeElement !== directionSelect) { directionSelect.value = directionMode; }
         }
         if (pData.paperTradeMultiType !== undefined && pData.paperTradeMultiType !== null) {
-            var vMultiText = String(pData.paperTradeMultiType).trim().toLowerCase().replace(/[\s_-]+/g, "");
-            multiType = (vMultiText === "martingale2step" || vMultiText === "martingale2") ? "martingale_2step"
-                : (vMultiText === "martingale" || vMultiText === "step") ? vMultiText : "flat";
+            multiType = normalizeMultiTypeValue(pData.paperTradeMultiType);
             if (multiType === "flat") { bNextQtyManuallyEdited = false; }
             if (multiTypeSelect && document.activeElement !== multiTypeSelect) { multiTypeSelect.value = multiType; }
         }
@@ -945,8 +947,7 @@
         }
         vMaxPoints = Math.min(1000000, vMaxPoints);
         var vDirection = normalizeDirectionValue(directionSelect ? directionSelect.value : directionMode);
-        var vMultiType = multiTypeSelect && (multiTypeSelect.value === "martingale" || multiTypeSelect.value === "step")
-            ? multiTypeSelect.value : "flat";
+        var vMultiType = normalizeMultiTypeValue(multiTypeSelect ? multiTypeSelect.value : "flat");
         if (nextQtyInput && (vMultiType === "flat" || !bNextQtyManuallyEdited)) {
             nextQtyInput.value = String(vQty);
         }

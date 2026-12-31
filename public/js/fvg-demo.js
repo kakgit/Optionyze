@@ -75,6 +75,12 @@
         return "≈ " + vPoints + " pts @ " + vPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
+    function normalizeMultiTypeValue(pRaw) {
+        var vText = String(pRaw == null ? "" : pRaw).trim().toLowerCase().replace(/[\s_-]+/g, "");
+        return (vText === "martingale2step" || vText === "martingale2") ? "martingale_2step"
+            : (vText === "martingale" || vText === "step") ? vText : "flat";
+    }
+
     function normalizeDirectionValue(pRaw) {
         var vText = String(pRaw == null ? "" : pRaw).trim().toLowerCase().replace(/[\s_-]+/g, "");
         return vText === "buy" || vText === "buyonly" ? "buy"
@@ -93,9 +99,7 @@
     var maxFvgPoints = Number.isFinite(vInitialMaxPoints) && vInitialMaxPoints >= 0 ? Math.min(1000000, vInitialMaxPoints) : 60;
     var tradeSideMode = body.getAttribute("data-fvg-trade-side") === "opposite" ? "opposite" : "same";
     var directionMode = normalizeDirectionValue(body.getAttribute("data-fvg-direction"));
-    var vMultiTypeAttr = String(body.getAttribute("data-fvg-multi-type") || "flat").trim().toLowerCase().replace(/[\s_-]+/g, "");
-    var multiType = (vMultiTypeAttr === "martingale2step" || vMultiTypeAttr === "martingale2") ? "martingale_2step"
-        : (vMultiTypeAttr === "martingale" || vMultiTypeAttr === "step") ? vMultiTypeAttr : "flat";
+    var multiType = normalizeMultiTypeValue(body.getAttribute("data-fvg-multi-type"));
     var nextQty = normalizeNextQtyValue(body.getAttribute("data-fvg-next-qty"), startQty);
     var lossAmount = normalizeLossAmountValue(body.getAttribute("data-fvg-loss-amount"), 0);
     var recoveryMultiplier = normalizeRecoveryMultiplierValue(body.getAttribute("data-fvg-recovery-multiplier"), 1.5);
@@ -592,9 +596,7 @@
             if (directionSelect) { directionSelect.value = directionMode; }
         }
         if (pData.paperTradeMultiType !== undefined && pData.paperTradeMultiType !== null) {
-            var vMultiText = String(pData.paperTradeMultiType).trim().toLowerCase().replace(/[\s_-]+/g, "");
-            multiType = (vMultiText === "martingale2step" || vMultiText === "martingale2") ? "martingale_2step"
-                : (vMultiText === "martingale" || vMultiText === "step") ? vMultiText : "flat";
+            multiType = normalizeMultiTypeValue(pData.paperTradeMultiType);
             if (multiType === "flat") { bNextQtyManuallyEdited = false; }
             if (multiTypeSelect) { multiTypeSelect.value = multiType; }
         }
@@ -1035,8 +1037,7 @@
         }
         vMaxPoints = Math.min(1000000, vMaxPoints);
         var vDirection = normalizeDirectionValue(directionSelect ? directionSelect.value : directionMode);
-        var vMultiType = multiTypeSelect && (multiTypeSelect.value === "martingale" || multiTypeSelect.value === "step")
-            ? multiTypeSelect.value : "flat";
+        var vMultiType = normalizeMultiTypeValue(multiTypeSelect ? multiTypeSelect.value : "flat");
         if (nextQtyInput && (vMultiType === "flat" || !bNextQtyManuallyEdited)) {
             nextQtyInput.value = String(vQty);
         }
