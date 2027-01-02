@@ -169,7 +169,7 @@ interface FvgDemoState {
     manualOptionExpiry: string;
     manualOptionNewD: number;
     manualOptionSlPct: number;
-    manualOptionTpPct: number;
+    manualOptionTpBrokMultiple: number;
     snapshot: FvgSnapshot | null;
     swingSnapshot: SwingSnapshot | null;
     recentCandles: DeltaCandleRow[];
@@ -836,12 +836,12 @@ function normalizeManualOptionSlPct(pValue: unknown): number {
     return Number(Math.min(100, vValue).toFixed(2));
 }
 
-function normalizeManualOptionTpPct(pValue: unknown): number {
+function normalizeManualOptionTpBrokMultiple(pValue: unknown): number {
     const vValue = Number(pValue);
     if (!Number.isFinite(vValue) || vValue < 0) {
-        return 10;
+        return 3;
     }
-    return Number(Math.min(100, vValue).toFixed(2));
+    return Number(Math.min(1000, vValue).toFixed(2));
 }
 
 async function readFvgDemoStateByUserId(pUserId: string): Promise<FvgDemoState> {
@@ -890,7 +890,11 @@ async function readFvgDemoStateByUserId(pUserId: string): Promise<FvgDemoState> 
         manualOptionExpiry: String(objUiState.manualOptionExpiry || "").trim(),
         manualOptionNewD: normalizeManualOptionNewD(objUiState.manualOptionNewD),
         manualOptionSlPct: normalizeManualOptionSlPct(objUiState.manualOptionSlPct),
-        manualOptionTpPct: normalizeManualOptionTpPct(objUiState.manualOptionTpPct),
+        manualOptionTpBrokMultiple: normalizeManualOptionTpBrokMultiple(
+            objUiState.manualOptionTpBrokMultiple !== undefined
+                ? objUiState.manualOptionTpBrokMultiple
+                : objUiState.manualOptionTpPct
+        ),
         profile: objProfile
     };
 }
@@ -996,7 +1000,7 @@ function buildFvgPayload(pState: FvgDemoState): Record<string, unknown> {
     arrMessages.push(objSwingLow
         ? `Latest Swing Low: ${objSwingLow.priceText} at ${objSwingLow.datetime}.`
         : `No confirmed Swing Low in the last ${FVG_RECENT_CANDLE_LIMIT} completed ${vLabel} candles.`);
-    arrMessages.push(`Paper Trade: TP ${pState.tpMultiple}X FVG box height · SL at FVG Low (BUY) / FVG High (SELL), capped at Max SL ${pState.maxSlPercent}% (≈ ${pState.maxSlPoints} pts at current futures price) from entry · Start Qty ${pState.startQty} · FVG Min Points ${pState.minFvgPoints} · FVG Max Points ${pState.maxFvgPoints} · Trade Side ${pState.tradeSideMode === "opposite" ? "Opp Side (BUY @ Bearish FVG top, SELL @ Bullish FVG bottom)" : "Same Side (BUY @ FVG bottom, SELL @ FVG top)"} · Direction ${getFvgDirectionModeLabel(pState.directionMode)} · Multi Type ${pState.multiType === "flat" ? "Flat" : pState.multiType === "martingale" ? "Martingale" : "Step"} · Next Qty ${pState.nextQty} · Loss Amount ${formatMoney(pState.lossAmount)} · Recovery TP ${pState.recoveryMultiplier}X Loss Amount (net profit, whichever TP level is hit first) · Opens only when price crosses the limit.`);
+    arrMessages.push(`Paper Trade: TP ${pState.tpMultiple}X FVG box height · SL at FVG Low (BUY) / FVG High (SELL), capped at Max SL ${pState.maxSlPercent}% (≈ ${pState.maxSlPoints} pts at current futures price) from entry · Start Qty ${pState.startQty} · FVG Min Points ${pState.minFvgPoints} · FVG Max Points ${pState.maxFvgPoints} · Trade Side ${pState.tradeSideMode === "opposite" ? "Opp Side (BUY @ Bearish FVG top, SELL @ Bullish FVG bottom)" : "Same Side (BUY @ FVG bottom, SELL @ FVG top)"} · Direction ${getFvgDirectionModeLabel(pState.directionMode)} · Multi Type ${pState.multiType === "flat" ? "Flat" : pState.multiType === "martingale" ? "Martingale" : "Step"} · Next Qty ${pState.nextQty} · Loss Amount ${formatMoney(pState.lossAmount)} · Futures Recovery TP ${pState.recoveryMultiplier}X Loss Amount (net profit, whichever TP level is hit first) · Options close-all: when Loss Amount > 0 at ${pState.recoveryMultiplier}X Loss Amount, otherwise at ${pState.manualOptionTpBrokMultiple}X Total Brokerage · Opens only when price crosses the limit.`);
     if (pState.paperTradeNote) {
         arrMessages.push(`Paper Trade: ${pState.paperTradeNote}`);
     }
@@ -1027,7 +1031,7 @@ function buildFvgPayload(pState: FvgDemoState): Record<string, unknown> {
         manualOptionExpiry: pState.manualOptionExpiry,
         manualOptionNewD: pState.manualOptionNewD,
         manualOptionSlPct: pState.manualOptionSlPct,
-        manualOptionTpPct: pState.manualOptionTpPct,
+        manualOptionTpBrokMultiple: pState.manualOptionTpBrokMultiple,
         bullish: objBullish,
         bearish: objBearish,
         swingHigh: objSwingHigh,
@@ -1772,7 +1776,6 @@ interface FvgOptionsDemoPlaceInput {
     expiryDate: string;
     targetDelta: number;
     slPct: number;
-    tpPct: number;
     qty: number;
     openedReason: string;
 }
@@ -1789,7 +1792,6 @@ async function placeFvgOptionsDemoPaperOptionCore(
     const vTargetDelta = pInput.targetDelta;
     const vQty = pInput.qty;
     const vSlPct = pInput.slPct;
-    const vTpPct = pInput.tpPct;
 
     const objConfig: RollingOptionsPtDeConfig = {
         symbol: vSymbol,
@@ -1828,20 +1830,15 @@ async function placeFvgOptionsDemoPaperOptionCore(
     const vPremium = toPositiveNumber(objContract.markPrice);
     const vEntryBrokerage = estimateFvgFuturesBrokerage(vQty, vPremium, "limit_order");
     let vSlPrice = 0;
-    let vTpPrice = 0;
-    if (vPremium > 0) {
-        if (vSlPct > 0) {
-            vSlPrice = vAction === "buy" ? vPremium * (1 - vSlPct / 100) : vPremium * (1 + vSlPct / 100);
-        }
-        if (vTpPct > 0) {
-            vTpPrice = vAction === "buy" ? vPremium * (1 + vTpPct / 100) : vPremium * (1 - vTpPct / 100);
-        }
+    const vTpPrice = 0;
+    if (vPremium > 0 && vSlPct > 0) {
+        vSlPrice = vAction === "buy" ? vPremium * (1 - vSlPct / 100) : vPremium * (1 + vSlPct / 100);
     }
 
-await saveFvgPaperTradeEvent(
+    await saveFvgPaperTradeEvent(
         pUserId,
         `Paper ${vAction.toUpperCase()} ${vLegSide.toUpperCase()} Option`,
-        `${vAction.toUpperCase()} ${vLegSide.toUpperCase()} ${vSymbol} option matched ${objContract.contractSymbol} · Strike ${formatMoney(objContract.strike)} · Mark ${formatMoney(objContract.markPrice)} · Target Delta ${vTargetDelta.toFixed(2)} (matched ${vMatchedDelta}) · SL ${vSlPrice > 0 ? formatMoney(vSlPrice) : "--"} (${vSlPct}%) · TP ${vTpPrice > 0 ? formatMoney(vTpPrice) : "--"} (${vTpPct}%) · Expiry ${vExpiryDate} · Qty ${vQty}.`,
+        `${vAction.toUpperCase()} ${vLegSide.toUpperCase()} ${vSymbol} option matched ${objContract.contractSymbol} · Strike ${formatMoney(objContract.strike)} · Mark ${formatMoney(objContract.markPrice)} · Target Delta ${vTargetDelta.toFixed(2)} (matched ${vMatchedDelta}) · SL ${vSlPrice > 0 ? formatMoney(vSlPrice) : "--"} (${vSlPct}%) · TP aggregate brokerage multiple · Expiry ${vExpiryDate} · Qty ${vQty}.`,
         {
             symbol: vSymbol,
             action: vAction,
@@ -1881,9 +1878,8 @@ await saveFvgPaperTradeEvent(
             delta: objContract.delta,
             expiryDate: objContract.expiryDate,
             slPct: vSlPct,
-            tpPct: vTpPct,
             slPrice: Number(vSlPrice.toFixed(4)),
-            tpPrice: Number(vTpPrice.toFixed(4)),
+            tpPrice: vTpPrice,
             lotSize: FVG_BTC_LOT_SIZE,
             entryBrokerage: vEntryBrokerage
         },
@@ -2011,7 +2007,6 @@ async function runFvgOptionsDemoAutoTrade(pState: FvgDemoState, pDetection: FvgD
             expiryDate: vExpiryDate,
             targetDelta: pState.manualOptionNewD,
             slPct: pState.manualOptionSlPct,
-            tpPct: pState.manualOptionTpPct,
             qty: vPlaceQty,
             openedReason: "fvg_auto_option_signal"
         });
@@ -2038,7 +2033,6 @@ export async function executeFvgOptionsDemoManualOption(pReq: Request, pRes: Res
         const vTargetDelta = Math.max(0, Number(pReq.body?.targetDelta || 0));
         const vQty = Math.max(1, Math.floor(Number(pReq.body?.qty || 1)));
         const vSlPct = normalizeManualOptionSlPct(pReq.body?.slPct ?? pReq.body?.manualOptionSlPct);
-        const vTpPct = normalizeManualOptionTpPct(pReq.body?.tpPct ?? pReq.body?.manualOptionTpPct);
 
         if (vAction !== "buy" && vAction !== "sell") {
             pRes.status(400).json({ status: "warning", message: "Select Buy or Sell before placing a paper option order." });
@@ -2065,7 +2059,6 @@ export async function executeFvgOptionsDemoManualOption(pReq: Request, pRes: Res
             expiryDate: vExpiryDate,
             targetDelta: vTargetDelta,
             slPct: vSlPct,
-            tpPct: vTpPct,
             qty: vQty,
             openedReason: "manual_option_open"
         });
@@ -2115,8 +2108,10 @@ export async function saveFvgOptionsDemoManualSettings(pReq: Request, pRes: Resp
         if (pReq.body?.manualOptionSlPct !== undefined) {
             objPatch.manualOptionSlPct = normalizeManualOptionSlPct(pReq.body.manualOptionSlPct);
         }
-        if (pReq.body?.manualOptionTpPct !== undefined) {
-            objPatch.manualOptionTpPct = normalizeManualOptionTpPct(pReq.body.manualOptionTpPct);
+        const vTpBrokRaw = pReq.body?.manualOptionTpBrokMultiple ?? pReq.body?.manualOptionTpPct;
+        if (vTpBrokRaw !== undefined) {
+            objPatch.manualOptionTpBrokMultiple = normalizeManualOptionTpBrokMultiple(vTpBrokRaw);
+            delete objPatch.manualOptionTpPct;
         }
 
         await saveRollingFuturesLtProfile({
@@ -2134,7 +2129,7 @@ export async function saveFvgOptionsDemoManualSettings(pReq: Request, pRes: Resp
                 manualOptionExpiry: objPatch.manualOptionExpiry,
                 manualOptionNewD: objPatch.manualOptionNewD,
                 manualOptionSlPct: objPatch.manualOptionSlPct,
-                manualOptionTpPct: objPatch.manualOptionTpPct
+                manualOptionTpBrokMultiple: objPatch.manualOptionTpBrokMultiple
             }
         });
     }
@@ -2449,7 +2444,7 @@ async function runFvgDemoScanForState(pState: FvgDemoState): Promise<Record<stri
             paperTradeSideMode: objState.tradeSideMode,
             paperTradeDirection: objState.directionMode,
             paperTradeMultiType: objState.multiType,
-            paperTradeNextQty: objSync.nextQty,
+            paperTradeNextQty: objOptSync.nextQtyReset ? objOptSync.nextQty : objSync.nextQty,
             paperTradeLossAmount: objOptSync.lossAmount,
             paperTradeRecoveryMultiplier: objState.recoveryMultiplier,
             paperTradeMaxSlPercent: objState.maxSlPercent,
@@ -2488,6 +2483,7 @@ export async function runFvgDemoScanForUser(pUserId: string): Promise<Record<str
 interface FvgOptionsDemoPaperSyncResult {
     lossAmount: number;
     nextQty: number;
+    nextQtyReset: boolean;
     note: string;
 }
 
@@ -2496,7 +2492,7 @@ async function syncFvgOptionsDemoPaperPositionsUnlocked(pState: FvgDemoState): P
     const arrOpen = await listRollingFuturesLtImportedPositions(vUserId, FVG_STRATEGY_CODE);
     const arrOptions = arrOpen.filter((pRow) => isOptionContract(pRow.contractName));
     if (!arrOptions.length) {
-        return { lossAmount: pState.lossAmount, nextQty: pState.nextQty, note: "" };
+        return { lossAmount: pState.lossAmount, nextQty: pState.nextQty, nextQtyReset: false, note: "" };
     }
 
     let vLossAmount = pState.lossAmount;
@@ -2548,41 +2544,68 @@ async function syncFvgOptionsDemoPaperPositionsUnlocked(pState: FvgDemoState): P
         );
     }
 
-    // Phase 2 — when aggregate PnL recovers past Loss Amount × Recovery, close
-    // every remaining open option and reset Loss Amount to 0.
-    let bRecovered = false;
-    const arrRecoveryClosed: OptionsScalperPaperClosedPositionRecord[] = [];
+    // Phase 2 — close every remaining open option when aggregate net PnL clears
+    // the active target: Loss Amount × Loss Recovery X while there is a loss to
+    // recover, otherwise Total Brokerage × TP On X times of Brok. Either win
+    // resets Loss Amount to 0 and Next Qty to Start Qty.
+    let bClosedAll = false;
+    let vNextQty = pState.nextQty;
+    const arrTakeProfitClosed: OptionsScalperPaperClosedPositionRecord[] = [];
     if (arrRemaining.length && arrRemaining.every((objLive) => objLive.exitPrice > 0)) {
         let vTotalPnl = 0;
+        let vTotalBrokerage = 0;
         for (const objLive of arrRemaining) {
             const objClosed = buildFvgPaperClosedRecord(objLive.position, objLive.exitPrice, "recovery");
-            arrRecoveryClosed.push(objClosed);
+            arrTakeProfitClosed.push(objClosed);
             vTotalPnl += Number(objClosed.pnl || 0);
+            vTotalBrokerage += Number(objClosed.charges || 0);
         }
-        if (vLossAmount > 0 && vTotalPnl > vLossAmount * vMultiplier) {
-            bRecovered = true;
-            arrNotes.push(`Recovery achieved: Total PnL ${formatMoney(vTotalPnl)} > Loss Amount ${formatMoney(vLossAmount)} × ${vMultiplier}. Closing all open options and resetting Loss Amount to 0.`);
+        const bRecovery = vLossAmount > 0 && vTotalPnl > vLossAmount * vMultiplier;
+        const bBrokerageTp = vLossAmount <= 0 && vTotalPnl > vTotalBrokerage * pState.manualOptionTpBrokMultiple;
+        if (bRecovery || bBrokerageTp) {
+            bClosedAll = true;
+            const vExitReason = bRecovery ? "recovery" : "TP";
+            for (const objClosed of arrTakeProfitClosed) {
+                objClosed.metadata = {
+                    ...(objClosed.metadata && typeof objClosed.metadata === "object" ? objClosed.metadata : {}),
+                    exitReason: vExitReason
+                };
+            }
+            const vTargetText = bRecovery
+                ? `Loss Amount ${formatMoney(vLossAmount)} × ${vMultiplier} (Loss Recovery X)`
+                : `Total Brokerage ${formatMoney(vTotalBrokerage)} × ${pState.manualOptionTpBrokMultiple} (TP On X times of Brok)`;
+            arrNotes.push(`${bRecovery ? "Recovery" : "Take profit"} achieved: Total PnL ${formatMoney(vTotalPnl)} > ${vTargetText}. Closing all open options, resetting Loss Amount to 0 and Next Qty to ${pState.startQty}.`);
             await saveFvgPaperTradeEvent(
                 vUserId,
-                "Paper Options Recovery Closed",
-                `Total PnL ${formatMoney(vTotalPnl)} exceeded Loss Amount ${formatMoney(vLossAmount)} × ${vMultiplier}. Closed all open options and reset Loss Amount to 0.`,
-                { totalPnl: Number(vTotalPnl.toFixed(4)), lossAmountBefore: vLossAmount, recoveryMultiplier: vMultiplier, closedCount: arrRecoveryClosed.length },
+                bRecovery ? "Paper Options Recovery Closed" : "Paper Options Brokerage TP Closed",
+                `Total PnL ${formatMoney(vTotalPnl)} exceeded ${vTargetText}. Closed all open options, reset Loss Amount to 0 and Next Qty to ${pState.startQty}.`,
+                {
+                    totalPnl: Number(vTotalPnl.toFixed(4)),
+                    totalBrokerage: Number(vTotalBrokerage.toFixed(4)),
+                    lossAmountBefore: vLossAmount,
+                    recoveryMultiplier: vMultiplier,
+                    tpBrokMultiple: pState.manualOptionTpBrokMultiple,
+                    exitReason: vExitReason,
+                    closedCount: arrTakeProfitClosed.length,
+                    nextQty: pState.startQty
+                },
                 "success"
             );
             vLossAmount = 0;
+            vNextQty = pState.startQty;
         }
         else {
-            arrRecoveryClosed.length = 0;
+            arrTakeProfitClosed.length = 0;
         }
     }
 
-    const arrAllClosed = [...arrSlClosed, ...arrRecoveryClosed];
+    const arrAllClosed = [...arrSlClosed, ...arrTakeProfitClosed];
     if (arrAllClosed.length) {
         await appendOptionsScalperPaperClosedPositions(vUserId, FVG_STRATEGY_CODE, arrAllClosed);
     }
 
     let arrNextOpen: RollingFuturesLtImportedPositionRecord[];
-    if (bRecovered) {
+    if (bClosedAll) {
         arrNextOpen = arrOpen.filter((pRow) => !isOptionContract(pRow.contractName));
     }
     else {
@@ -2593,7 +2616,7 @@ async function syncFvgOptionsDemoPaperPositionsUnlocked(pState: FvgDemoState): P
         await replaceRollingFuturesLtImportedPositions(vUserId, FVG_STRATEGY_CODE, arrNextOpen);
     }
 
-    return { lossAmount: vLossAmount, nextQty: pState.nextQty, note: arrNotes.join(" ") };
+    return { lossAmount: vLossAmount, nextQty: vNextQty, nextQtyReset: bClosedAll, note: arrNotes.join(" ") };
 }
 
 /** Frequent SL/TP watch for open paper trades between scheduled FVG scans. */

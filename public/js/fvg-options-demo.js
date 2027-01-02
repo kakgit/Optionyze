@@ -223,7 +223,7 @@
     var sellCeButton = document.getElementById("btnRollingFuturesSellCe");
     var sellPeButton = document.getElementById("btnRollingFuturesSellPe");
     var optionSlPctInput = document.getElementById("txtRollingFuturesSlPct");
-    var optionTpPctInput = document.getElementById("txtRollingFuturesTpPct");
+    var optionTpBrokMultipleInput = document.getElementById("txtRollingFuturesTpPct");
 
     var openPositionsBody = document.getElementById("fvgFuturesOpenPositionsBody");
     var openPositionsStatus = document.getElementById("fvgOpenPositionsStatus");
@@ -1739,7 +1739,6 @@
             expiryDate: vExpiryDate,
             targetDelta: vTargetDelta,
             slPct: optionSlPctInput ? optionSlPctInput.value : "20",
-            tpPct: optionTpPctInput ? optionTpPctInput.value : "10",
             qty: vQty
         });
     }
@@ -1772,7 +1771,7 @@
             manualOptionExpiry: optionExpiryDateInput ? optionExpiryDateInput.value : "",
             manualOptionNewD: optionNewDInput ? optionNewDInput.value : "0.33",
             manualOptionSlPct: optionSlPctInput ? optionSlPctInput.value : "20",
-            manualOptionTpPct: optionTpPctInput ? optionTpPctInput.value : "10"
+            manualOptionTpBrokMultiple: optionTpBrokMultipleInput ? optionTpBrokMultipleInput.value : "3"
         };
     }
 
@@ -1803,8 +1802,8 @@
     if (optionSlPctInput) {
         optionSlPctInput.addEventListener("change", saveManualOptionSettings);
     }
-    if (optionTpPctInput) {
-        optionTpPctInput.addEventListener("change", saveManualOptionSettings);
+    if (optionTpBrokMultipleInput) {
+        optionTpBrokMultipleInput.addEventListener("change", saveManualOptionSettings);
     }
 
     applyFvgOptionsDemoExpiryDefaults(false);

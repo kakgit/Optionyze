@@ -244,7 +244,7 @@ export async function renderFvgOptionsDemoPage(req: Request, res: Response): Pro
                 manualOptionExpiry: "",
                 manualOptionNewD: 0.33,
                 manualOptionSlPct: 20,
-                manualOptionTpPct: 10,
+                manualOptionTpBrokMultiple: 3,
                 bullish: null,
                 bearish: null,
                 swingHigh: null,

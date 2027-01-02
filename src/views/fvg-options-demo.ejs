@@ -271,8 +271,8 @@
                                 <input type="number" min="0" max="100" step="0.01" id="txtRollingFuturesSlPct" value="<%= fvgPayload.manualOptionSlPct === undefined ? 20 : fvgPayload.manualOptionSlPct %>" title="Stop loss as a percentage of the option premium" aria-label="Stop loss percentage of premium" />
                             </div>
                             <div class="fvg-field">
-                                <label for="txtRollingFuturesTpPct">TP %</label>
-                                <input type="number" min="0" max="100" step="0.01" id="txtRollingFuturesTpPct" value="<%= fvgPayload.manualOptionTpPct === undefined ? 10 : fvgPayload.manualOptionTpPct %>" title="Take profit as a percentage of the option premium" aria-label="Take profit percentage of premium" />
+                                <label for="txtRollingFuturesTpPct">TP On X times of Brok</label>
+                                <input type="number" min="0" max="1000" step="0.01" id="txtRollingFuturesTpPct" value="<%= fvgPayload.manualOptionTpBrokMultiple === undefined ? 3 : fvgPayload.manualOptionTpBrokMultiple %>" title="When Loss Amount is 0, close all open options when Total PnL exceeds Total Brokerage × this multiple" aria-label="Take profit multiple of total brokerage for closing all open options" />
                             </div>
                             <div class="fvg-break" style="flex-basis:100%; height:0;"></div>
                             <div class="fvg-field">
@@ -311,7 +311,7 @@
                             </div>
                             <div class="fvg-field">
                                 <label for="txtFvgRecoveryMultiplier">Loss Recovery X</label>
-                                <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, target net profit = this multiple × Loss Amount; whichever of this TP and the TP Multiple level is hit first applies" aria-label="Loss recovery net profit multiple of Loss Amount" />
+                                <input type="text" inputmode="decimal" id="txtFvgRecoveryMultiplier" value="<%= fvgPayload.paperTradeRecoveryMultiplier === undefined ? 1.5 : fvgPayload.paperTradeRecoveryMultiplier %>" title="When Loss Amount > 0, close all open options when Total PnL exceeds Loss Amount × this multiple" aria-label="Loss recovery net profit multiple of Loss Amount" />
                             </div>
                         </div>
                     </div>                </div>
