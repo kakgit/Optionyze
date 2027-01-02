@@ -1896,6 +1896,70 @@ await saveFvgPaperTradeEvent(
     return { contract: objContract, position: objOpenPosition, slPrice: vSlPrice, tpPrice: vTpPrice };
 }
 
+async function resolveFvgOptionPaperExitPrice(pPosition: RollingFuturesLtImportedPositionRecord): Promise<number> {
+    const vSide = String(pPosition.side || "").trim().toUpperCase() === "SELL" ? "SELL" : "BUY";
+    let vExit = 0;
+    try {
+        const objTicker = await getLiveOptionTicker(String(pPosition.contractName || "").trim());
+        vExit = vSide === "SELL" ? toPositiveNumber(objTicker?.bestAsk) : toPositiveNumber(objTicker?.bestBid);
+    }
+    catch (_objError) {
+        vExit = 0;
+    }
+    if (!(vExit > 0)) {
+        vExit = toPositiveNumber(pPosition.markPrice) || toPositiveNumber(pPosition.entryPrice);
+    }
+    return vExit;
+}
+
+function getFvgOptionNetPnl(pPosition: RollingFuturesLtImportedPositionRecord, pExitPrice: number): number {
+    const vEntryCharges = Number(pPosition.charges || 0);
+    const vCloseCharge = estimateFvgFuturesBrokerage(Number(pPosition.qty || 0), pExitPrice, "market_order");
+    const vCharges = Number((vEntryCharges + vCloseCharge).toFixed(4));
+    return Number((getFvgPaperPnl(pPosition, pExitPrice) - vCharges).toFixed(4));
+}
+
+async function isFvgOptionsDemoLosing(pState: FvgDemoState): Promise<boolean> {
+    if (pState.lossAmount > 0) {
+        return true;
+    }
+    const arrOptions = (await listRollingFuturesLtImportedPositions(pState.userId, FVG_STRATEGY_CODE))
+        .filter((pRow) => isOptionContract(pRow.contractName));
+    for (const objPosition of arrOptions) {
+        const vExit = await resolveFvgOptionPaperExitPrice(objPosition);
+        if (vExit > 0 && getFvgOptionNetPnl(objPosition, vExit) < 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function resolveFvgOptionsDemoNextQty(pState: FvgDemoState, pLosing: boolean): number {
+    const vStart = pState.startQty;
+    if (pState.multiType === "flat" || !pLosing) {
+        return vStart;
+    }
+    if (pState.multiType === "step") {
+        return normalizeFvgNextQty(pState.nextQty + vStart, vStart);
+    }
+    if (pState.multiType === "martingale") {
+        return normalizeFvgNextQty(pState.nextQty * 2, vStart);
+    }
+    return vStart;
+}
+
+async function persistFvgOptionsDemoNextQty(pState: FvgDemoState, pNextQty: number): Promise<void> {
+    const objFresh = await loadRollingFuturesLtProfile(pState.userId, FVG_STRATEGY_CODE)
+        || getDefaultRollingFuturesLtProfile(pState.userId, FVG_STRATEGY_CODE);
+    await saveRollingFuturesLtProfile({
+        ...objFresh,
+        uiState: {
+            ...((objFresh.uiState && typeof objFresh.uiState === "object" ? objFresh.uiState : {}) as Record<string, unknown>),
+            paperTradeNextQty: pNextQty
+        }
+    });
+}
+
 async function runFvgOptionsDemoAutoTrade(pState: FvgDemoState, pDetection: FvgDetectionResult): Promise<void> {
     if (!pState.autoTraderEnabled) {
         return;
@@ -1933,6 +1997,11 @@ async function runFvgOptionsDemoAutoTrade(pState: FvgDemoState, pDetection: FvgD
     }
 
     const vExpiryDate = resolveRollingFuturesExpiryDateByMode(pState.manualOptionExpiryType);
+    const bLosing = await isFvgOptionsDemoLosing(pState);
+    const vPlaceQty = resolveFvgOptionsDemoNextQty(pState, bLosing);
+    if (vPlaceQty !== pState.nextQty) {
+        await persistFvgOptionsDemoNextQty(pState, vPlaceQty);
+    }
     try {
         await placeFvgOptionsDemoPaperOptionCore(pState.userId, {
             action: vAction as "buy" | "sell",
@@ -1943,7 +2012,7 @@ async function runFvgOptionsDemoAutoTrade(pState: FvgDemoState, pDetection: FvgD
             targetDelta: pState.manualOptionNewD,
             slPct: pState.manualOptionSlPct,
             tpPct: pState.manualOptionTpPct,
-            qty: pState.nextQty,
+            qty: vPlaceQty,
             openedReason: "fvg_auto_option_signal"
         });
     }
